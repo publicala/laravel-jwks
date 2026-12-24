@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 use Illuminate\Support\Facades\Http;
 use Orchestra\Testbench\TestCase;
+use Publicala\Jwks\InvalidToken;
+use Publicala\Jwks\InvalidTokenReason;
 use Publicala\Jwks\Issuer;
 use Publicala\Jwks\Verifier;
 
@@ -29,6 +31,17 @@ function verifier(string $url = KEY_URL): Verifier
 function cacheKey(): string
 {
     return 'jwks:'.hash('sha256', '3600:86400:'.KEY_URL);
+}
+
+function refusal(string $token, ?Verifier $verifier = null): ?InvalidTokenReason
+{
+    try {
+        ($verifier ?? verifier())->verify($token);
+    } catch (InvalidToken $refused) {
+        return $refused->reason;
+    }
+
+    return null;
 }
 
 /** @param  array<string, string>  $keys */

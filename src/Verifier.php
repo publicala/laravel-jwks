@@ -40,7 +40,7 @@ final readonly class Verifier
     public function verify(#[SensitiveParameter] string $token): array
     {
         if (strlen($token) > Profile::MAX_TOKEN_BYTES || ! preg_match('/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{86}$/D', $token)) {
-            throw new InvalidToken('Malformed ES256 token.');
+            throw new InvalidToken('Malformed ES256 token.', InvalidTokenReason::Malformed);
         }
 
         try {
@@ -49,30 +49,39 @@ final readonly class Verifier
             // Preserve the wire types. The parser supplies a default typ and normalizes dates and aud.
             [$head, $body] = explode('.', $token);
             $header = json_decode($encoder->base64UrlDecode($head), true);
-            $kid = $header['kid'] ?? null;
-            if (! is_string($kid) || $kid === '' || strlen($kid) > 128
-                || ($header['alg'] ?? null) !== 'ES256' || ($header['typ'] ?? null) !== $this->type
-                || array_diff(array_keys($header), ['alg', 'kid', 'typ'])) {
-                throw new InvalidToken('Unexpected token header.');
-            }
-
-            (new SignedWith(new Sha256, $this->keys->find($kid)))->assert($parsed);
             $claims = (array) json_decode($encoder->base64UrlDecode($body));
         } catch (JwtException) {
-            throw new InvalidToken('Invalid token.');
+            throw new InvalidToken('Malformed token.', InvalidTokenReason::Malformed);
+        }
+
+        $kid = $header['kid'] ?? null;
+        if (! is_string($kid) || $kid === '' || strlen($kid) > 128
+            || ($header['alg'] ?? null) !== 'ES256' || ($header['typ'] ?? null) !== $this->type
+            || array_diff(array_keys($header), ['alg', 'kid', 'typ'])) {
+            throw new InvalidToken('Unexpected token header.', InvalidTokenReason::UnexpectedHeader);
+        }
+
+        try {
+            (new SignedWith(new Sha256, $this->keys->find($kid)))->assert($parsed);
+        } catch (JwtException) {
+            throw new InvalidToken('Invalid signature.', InvalidTokenReason::InvalidSignature);
+        }
+
+        if (($claims['iss'] ?? null) !== $this->issuer) {
+            throw new InvalidToken('Unexpected issuer.', InvalidTokenReason::UnexpectedIssuer);
         }
 
         $audience = $claims['aud'] ?? null;
-        if (($claims['iss'] ?? null) !== $this->issuer || ($audience !== $this->audience && $audience !== [$this->audience])) {
-            throw new InvalidToken('Unexpected issuer or audience.');
+        if ($audience !== $this->audience && $audience !== [$this->audience]) {
+            throw new InvalidToken('Unexpected audience.', InvalidTokenReason::UnexpectedAudience);
         }
 
         if (! is_string($claims['jti'] ?? null) || trim($claims['jti']) === '') {
-            throw new InvalidToken('Missing token ID.');
+            throw new InvalidToken('Missing token ID.', InvalidTokenReason::MissingTokenId);
         }
 
         if (($this->requireSubject || array_key_exists('sub', $claims)) && (! is_string($claims['sub'] ?? null) || trim($claims['sub']) === '')) {
-            throw new InvalidToken('Invalid subject.');
+            throw new InvalidToken('Invalid subject.', InvalidTokenReason::InvalidSubject);
         }
 
         $issued = $this->date($claims['iat'] ?? null);
@@ -80,9 +89,16 @@ final readonly class Verifier
         $start = array_key_exists('nbf', $claims) ? $this->date($claims['nbf']) : $issued;
         $now = (float) Carbon::now()->format('U.u');
 
-        if (max($issued, $start) > $now + $this->leewaySeconds || $expires <= $now - $this->leewaySeconds
-            || $expires <= max($issued, $start) || round($expires - $issued, 6) > $this->maxLifetimeSeconds) {
-            throw new InvalidToken('Invalid token lifetime.');
+        if (max($issued, $start) > $now + $this->leewaySeconds) {
+            throw new InvalidToken('The token is not valid yet.', InvalidTokenReason::NotYetValid);
+        }
+
+        if ($expires <= $now - $this->leewaySeconds) {
+            throw new InvalidToken('The token expired.', InvalidTokenReason::Expired);
+        }
+
+        if ($expires <= max($issued, $start) || round($expires - $issued, 6) > $this->maxLifetimeSeconds) {
+            throw new InvalidToken('Invalid token lifetime.', InvalidTokenReason::InvalidLifetime);
         }
 
         return $claims;
@@ -91,7 +107,7 @@ final readonly class Verifier
     private function date(mixed $value): float
     {
         if ((! is_int($value) && ! is_float($value)) || ! is_finite($value)) {
-            throw new InvalidToken('Expected a numeric date.');
+            throw new InvalidToken('Expected a numeric date.', InvalidTokenReason::InvalidDate);
         }
 
         return (float) $value;

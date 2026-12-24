@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.3.0
+
+- Add `reason` to `InvalidToken`, an `InvalidTokenReason` that says why the token was refused. The constructor of `InvalidToken` now requires it.
+- Give a wrong issuer and a wrong audience their own messages, and the same for a malformed payload and a wrong signature, and for a token that is not valid yet, one that expired and one with an invalid lifetime. The verifier accepts and refuses the same tokens as before.
+
 ## v0.2.0
 
 - Keep verifying with the last keys fetched, for up to 24 hours, while the issuer does not answer (the connection fails, or the status is 5xx or 429). Before, every token failed with `KeySetUnavailable` when the cached keys expired during an outage. The verifier logs a warning each time it finds the issuer in that state.

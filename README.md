@@ -78,7 +78,7 @@ try {
 
 Nested claims come back as objects, so `['account' => ['id' => 7]]` is read as `$claims['account']->id`. Lists stay arrays. Send large identifiers as strings, because an integer beyond the PHP range comes back as a rounded float.
 
-`InvalidToken` means the token is refused. `KeySetUnavailable` means the verifier could not get the keys to check it, so the same token can pass later. An exception from the cache store is not wrapped.
+`InvalidToken` means the token is refused. Its `reason` is an `InvalidTokenReason`, for your logs or to tell an expired token from the rest. Do not send it to the caller. `KeySetUnavailable` means the verifier could not get the keys to check it, so the same token can pass later. An exception from the cache store is not wrapped.
 
 Validate application claims before authorizing a request. Check the subject and account against the requested resource. For a one-time operation, atomically consume an issuer-scoped unique identifier until expiry. A successful verification alone permits repeated use of a token during its lifetime.
 
