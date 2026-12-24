@@ -163,5 +163,6 @@ it('requires trusted configuration', function () {
         ->and(fn () => new Verifier('primary', 'analytics', KEY_URL, 0, 'JWT'))->toThrow(InvalidArgumentException::class)
         ->and(fn () => new Verifier('primary', 'analytics', KEY_URL, 120, 'JWT', cacheSeconds: 0))->toThrow(InvalidArgumentException::class)
         ->and(fn () => new Verifier('primary', 'analytics', KEY_URL, 86401, 'JWT'))->toThrow(InvalidArgumentException::class)
-        ->and(fn () => new Verifier('primary', 'analytics', KEY_URL, 120, 'JWT', leewaySeconds: 61))->toThrow(InvalidArgumentException::class);
+        ->and(fn () => new Verifier('primary', 'analytics', KEY_URL, 120, 'JWT', leewaySeconds: 61))->toThrow(InvalidArgumentException::class)
+        ->and(fn () => new Verifier('primary', 'analytics', KEY_URL, 120, 'JWT', outageMaxAgeSeconds: -1))->toThrow(InvalidArgumentException::class);
 });

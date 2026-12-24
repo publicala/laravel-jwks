@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.2.0
+
+- Keep verifying with the last keys fetched, for up to 24 hours, while the issuer does not answer (the connection fails, or the status is 5xx or 429). Before, every token failed with `KeySetUnavailable` when the cached keys expired during an outage. The verifier logs a warning each time it finds the issuer in that state.
+- Add `outageMaxAgeSeconds` to `Verifier` to change that limit. Pass 0 to keep the behavior of v0.1, which never accepts expired keys.
+- Store the key set under a new cache key. The keys are fetched again after the upgrade.
+
 ## v0.1.1
 
 - Keep the private key out of the output of `dd()`, `dump()` and `var_export()`, which printed the PEM of an `Issuer`.

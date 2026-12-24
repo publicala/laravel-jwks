@@ -26,6 +26,21 @@ function verifier(string $url = KEY_URL): Verifier
     return new Verifier('primary', 'analytics', $url, 7200, 'report+jwt');
 }
 
+function cacheKey(): string
+{
+    return 'jwks:'.hash('sha256', '3600:86400:'.KEY_URL);
+}
+
+/** @param  array<string, string>  $keys */
+function storedKeys(array $keys, int $freshSeconds = 3600): array
+{
+    return [
+        'keys' => $keys,
+        'fresh_until' => now()->addSeconds($freshSeconds)->getTimestampMs(),
+        'usable_until' => now()->addDay()->getTimestampMs(),
+    ];
+}
+
 function publishKeys(Issuer $issuer): void
 {
     Http::fake([KEY_URL => Http::response($issuer->jwks())]);
