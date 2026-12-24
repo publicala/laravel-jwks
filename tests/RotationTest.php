@@ -135,6 +135,11 @@ it('reports malformed JSON whatever decoding flags the application sets', functi
     }
 });
 
+it('reports connection errors separately from invalid tokens', function () {
+    Http::fake([KEY_URL => Http::failedConnection()]);
+    verifier()->verify((new Issuer('primary', keyPair()[0]))->sign('analytics', 7200, 'report+jwt'));
+})->throws(KeySetUnavailable::class);
+
 it('reports an error response that breaks off as an unavailable key set', function () {
     Http::fake([KEY_URL => fn () => throw Http::failedRequest(status: 503)]);
     verifier()->verify((new Issuer('primary', keyPair()[0]))->sign('analytics', 7200, 'report+jwt'));
@@ -161,11 +166,6 @@ it('refreshes as soon as a short cache expires', function () {
     Http::assertSentCount(2);
 });
 
-it('reports connection errors separately from invalid tokens', function () {
-    Http::fake([KEY_URL => Http::failedConnection()]);
-    verifier()->verify((new Issuer('primary', keyPair()[0]))->sign('analytics', 7200, 'report+jwt'));
-})->throws(KeySetUnavailable::class);
-
 it('ignores keys for other algorithms and uses', function (array $other) {
     $issuer = new Issuer('primary', keyPair()[0]);
     $key = $issuer->jwks()['keys'][0];
@@ -178,20 +178,27 @@ it('ignores keys for other algorithms and uses', function (array $other) {
     'use' => [['use' => 'enc']],
 ]);
 
-it('rejects unusable key documents', function (string $problem) {
+it('rejects unusable key documents', function (Closure $document) {
     $issuer = new Issuer('primary', keyPair()[0]);
-    $key = $issuer->jwks()['keys'][0];
-    $keys = match ($problem) {
-        'empty' => [],
-        'duplicate' => [$key, $key],
-        'private' => [$key + ['d' => 'private']],
-        'wrong use' => [['use' => 'enc'] + $key],
-        'malformed' => [['x' => 'short'] + $key],
-        'invalid point' => [['x' => str_repeat('A', 43), 'y' => str_repeat('A', 43)] + $key],
-    };
-    Http::fake([KEY_URL => Http::response(['keys' => $keys])]);
+    $valid = (new Issuer('primary', keyPair()[0]))->jwks()['keys'][0];
+    Http::fake([KEY_URL => Http::response(['keys' => $document($issuer->jwks()['keys'][0], $valid)])]);
     verifier()->verify($issuer->sign('analytics', 7200, 'report+jwt'));
-})->with(['empty', 'duplicate', 'private', 'wrong use', 'malformed', 'invalid point'])->throws(KeySetUnavailable::class);
+})->with([
+    'empty' => [fn (): array => []],
+    'not a list' => [fn (array $key): array => ['first' => $key]],
+    'too many' => [fn (array $key): array => array_map(fn (int $id): array => ['kid' => (string) $id] + $key, range(1, 33))],
+    'too large' => [fn (array $key): array => [$key + ['x5c' => [str_repeat('a', 65536)]]]],
+    'no signing key' => [fn (array $key): array => [['use' => 'enc'] + $key]],
+    'no ID' => [fn (array $key, array $valid): array => [['kid' => ''] + $key, $valid]],
+    'long ID' => [fn (array $key, array $valid): array => [['kid' => str_repeat('a', 129)] + $key, $valid]],
+    'duplicate' => [fn (array $key): array => [$key, $key]],
+    'private' => [fn (array $key, array $valid): array => [$key + ['d' => 'private'], $valid]],
+    'other operation' => [fn (array $key, array $valid): array => [$key + ['key_ops' => ['sign']], $valid]],
+    'short coordinate' => [fn (array $key, array $valid): array => [['x' => 'short'] + $key, $valid]],
+    'x type' => [fn (array $key, array $valid): array => [['x' => [$key['x']]] + $key, $valid]],
+    'y type' => [fn (array $key, array $valid): array => [['y' => [$key['y']]] + $key, $valid]],
+    'point off the curve' => [fn (array $key, array $valid): array => [['x' => str_repeat('A', 43), 'y' => str_repeat('A', 43)] + $key, $valid]],
+])->throws(KeySetUnavailable::class);
 
 it('reports a lock timeout without fetching outside the lock', function () {
     $issuer = new Issuer('primary', keyPair()[0]);
