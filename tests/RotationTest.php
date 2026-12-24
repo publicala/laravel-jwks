@@ -40,7 +40,7 @@ it('limits early refreshes for unknown IDs and serializes only public keys', fun
     $next = new Issuer('primary', keyPair()[0]);
     Http::fake([KEY_URL => Http::sequence()->push($old->jwks())->push($next->jwks())]);
     verifier()->verify($old->sign('analytics', 7200, 'report+jwt'));
-    expect(Cache::get('jwks:'.hash('sha256', '3600:'.KEY_URL)))->toHaveCount(1)->each->toStartWith('-----BEGIN PUBLIC KEY-----');
+    expect(Cache::get(cacheKey()))->toHaveCount(1)->each->toStartWith('-----BEGIN PUBLIC KEY-----');
     $token = $next->sign('analytics', 7200, 'report+jwt');
     expect(fn () => verifier()->verify($token))->toThrow(InvalidToken::class);
     $this->travel(28)->seconds();
@@ -55,12 +55,11 @@ it('sees keys published by a concurrent worker', function (int $misses, ?string 
     [$pem, $public] = keyPair();
     $issuer = new Issuer('primary', $pem);
     $id = $issuer->jwks()['keys'][0]['kid'];
-    $key = 'jwks:'.hash('sha256', '3600:'.KEY_URL);
-    Event::listen(CacheMissed::class, function (CacheMissed $event) use ($key, $id, $public, &$misses, $outcome): void {
-        if ($event->key === $key && --$misses === 0) {
-            Cache::put($key, [$id => $public], 60);
+    Event::listen(CacheMissed::class, function (CacheMissed $event) use ($id, $public, &$misses, $outcome): void {
+        if ($event->key === cacheKey() && --$misses === 0) {
+            Cache::put(cacheKey(), [$id => $public], 60);
             if ($outcome !== null) {
-                Cache::put($key.':refresh', $outcome, 30);
+                Cache::put(cacheKey().':refresh', $outcome, 30);
             }
         }
     });
@@ -116,9 +115,8 @@ it('limits requests when the store cannot write the keys', function () {
 
 it('refreshes when v0.1.0 left a cooldown without an outcome', function () {
     $issuer = new Issuer('primary', keyPair()[0]);
-    $key = 'jwks:'.hash('sha256', '3600:'.KEY_URL);
-    Cache::put($key, ['old' => keyPair()[1]], 3600);
-    Cache::put($key.':refresh', true, 30);
+    Cache::put(cacheKey(), ['old' => keyPair()[1]], 3600);
+    Cache::put(cacheKey().':refresh', true, 30);
     publishKeys($issuer);
     expect(verifier()->verify($issuer->sign('analytics', 7200, 'report+jwt')))->toHaveKey('jti');
 });
@@ -211,9 +209,8 @@ it('reports a lock timeout without fetching outside the lock', function () {
 it('uses keys stored by the time the wait for the lock runs out', function () {
     [$pem, $public] = keyPair();
     $issuer = new Issuer('primary', $pem);
-    $key = 'jwks:'.hash('sha256', '3600:'.KEY_URL);
-    Cache::shouldReceive('get')->with($key)->andReturn(null, null, [$issuer->jwks()['keys'][0]['kid'] => $public]);
-    Cache::shouldReceive('get')->with($key.':refresh')->andReturnNull();
+    Cache::shouldReceive('get')->with(cacheKey())->andReturn(null, null, [$issuer->jwks()['keys'][0]['kid'] => $public]);
+    Cache::shouldReceive('get')->with(cacheKey().':refresh')->andReturnNull();
     Cache::shouldReceive('lock->block')->andThrow(new LockTimeoutException);
     expect(verifier()->verify($issuer->sign('analytics', 60, 'report+jwt')))->toHaveKey('jti');
     Http::assertNothingSent();

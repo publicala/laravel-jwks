@@ -26,6 +26,11 @@ function verifier(string $url = KEY_URL): Verifier
     return new Verifier('primary', 'analytics', $url, 7200, 'report+jwt');
 }
 
+function cacheKey(): string
+{
+    return 'jwks:'.hash('sha256', '3600:'.KEY_URL);
+}
+
 function publishKeys(Issuer $issuer): void
 {
     Http::fake([KEY_URL => Http::response($issuer->jwks())]);
