@@ -11,6 +11,8 @@ use Lcobucci\JWT\Validation\Constraint\SignedWith;
 use Lcobucci\JWT\Validation\Constraint\StrictValidAt;
 use Psr\Clock\ClockInterface;
 use Publicala\Jwks\Issuer;
+use Symfony\Component\VarDumper\Cloner\VarCloner;
+use Symfony\Component\VarDumper\Dumper\CliDumper;
 
 it('publishes the active key followed by a public rotation key', function () {
     [$private, $public] = keyPair();
@@ -76,8 +78,21 @@ it('rejects invalid publication, lifetime and claim settings', function () {
 it('keeps signing material out of dumps and serialized jobs', function () {
     $issuer = new Issuer('primary', keyPair()[0]);
 
-    expect($issuer->__debugInfo())->toBe($issuer->jwks())
+    expect((new CliDumper)->dump((new VarCloner)->cloneVar($issuer), true))->toContain($issuer->jwks()['keys'][0]['kid'])->not->toContain('PRIVATE KEY')
+        ->and(print_r($issuer, true))->not->toContain('PRIVATE KEY')
+        ->and(var_export($issuer, true))->not->toContain('PRIVATE KEY')
         ->and(fn () => serialize($issuer))->toThrow(LogicException::class);
+});
+
+it('requires the contents of the private key instead of its path', function () {
+    $path = tempnam(sys_get_temp_dir(), 'jwks');
+    file_put_contents($path, keyPair()[0]);
+
+    try {
+        expect(fn () => new Issuer('primary', 'file://'.$path))->toThrow(InvalidArgumentException::class, 'instead of its path');
+    } finally {
+        unlink($path);
+    }
 });
 
 it('stays within the limits enforced by the verifier', function () {
