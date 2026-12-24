@@ -166,6 +166,18 @@ it('reports connection errors separately from invalid tokens', function () {
     verifier()->verify((new Issuer('primary', keyPair()[0]))->sign('analytics', 7200, 'report+jwt'));
 })->throws(KeySetUnavailable::class);
 
+it('ignores keys for other algorithms and uses', function (array $other) {
+    $issuer = new Issuer('primary', keyPair()[0]);
+    $key = $issuer->jwks()['keys'][0];
+    Http::fake([KEY_URL => Http::response(['keys' => [$other + $key, $key]])]);
+    expect(verifier()->verify($issuer->sign('analytics', 7200, 'report+jwt')))->toHaveKey('jti');
+})->with([
+    'algorithm' => [['alg' => 'ES384']],
+    'type' => [['kty' => 'RSA']],
+    'curve' => [['crv' => 'P-384']],
+    'use' => [['use' => 'enc']],
+]);
+
 it('rejects unusable key documents', function (string $problem) {
     $issuer = new Issuer('primary', keyPair()[0]);
     $key = $issuer->jwks()['keys'][0];

@@ -139,15 +139,19 @@ final readonly class RemoteKeySet
 
         $keys = [];
         foreach ($document as $jwk) {
+            // RFC 7517, section 5: a set may also hold keys for other algorithms and uses.
+            if (($jwk['alg'] ?? null) !== 'ES256' || ($jwk['kty'] ?? null) !== 'EC'
+                || ($jwk['crv'] ?? null) !== 'P-256' || ($jwk['use'] ?? null) !== 'sig') {
+                continue;
+            }
+
             $kid = $jwk['kid'] ?? null;
 
             if (! is_string($kid) || $kid === '' || strlen($kid) > 128 || isset($keys[$kid])) {
                 throw new KeySetUnavailable('Expected distinct key IDs.');
             }
 
-            if (($jwk['alg'] ?? null) !== 'ES256' || ($jwk['kty'] ?? null) !== 'EC'
-                || ($jwk['crv'] ?? null) !== 'P-256' || ($jwk['use'] ?? null) !== 'sig'
-                || array_key_exists('d', $jwk) || (array_key_exists('key_ops', $jwk) && $jwk['key_ops'] !== ['verify'])) {
+            if (array_key_exists('d', $jwk) || (array_key_exists('key_ops', $jwk) && $jwk['key_ops'] !== ['verify'])) {
                 throw new KeySetUnavailable('Expected public ES256 signing keys.');
             }
 
@@ -165,6 +169,10 @@ final readonly class RemoteKeySet
             }
 
             $keys[$kid] = $pem;
+        }
+
+        if ($keys === []) {
+            throw new KeySetUnavailable('Expected at least one public ES256 signing key.');
         }
 
         return $keys;
