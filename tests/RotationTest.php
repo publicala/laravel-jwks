@@ -92,3 +92,13 @@ it('reports a lock timeout without fetching outside the lock', function () {
     expect(fn () => verifier()->verify($issuer->sign('analytics', 60, 'report+jwt')))->toThrow(KeySetUnavailable::class);
     Http::assertNothingSent();
 });
+
+it('refuses expired keys when the issuer is unavailable', function () {
+    $issuer = new Issuer('primary', keyPair()[0]);
+    $token = $issuer->sign('analytics', 7200, 'report+jwt');
+    Http::fake([KEY_URL => Http::sequence()->push($issuer->jwks())->pushStatus(503)]);
+    verifier()->verify($token);
+    $this->travel(61)->minutes();
+    expect(fn () => verifier()->verify($token))->toThrow(KeySetUnavailable::class);
+    Http::assertSentCount(2);
+});

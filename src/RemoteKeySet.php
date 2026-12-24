@@ -90,7 +90,7 @@ final readonly class RemoteKeySet
         }
 
         if (! $response->ok() || strlen($response->body()) > 65536) {
-            throw new KeySetUnavailable('The key endpoint did not return HTTP 200.');
+            throw new KeySetUnavailable('Expected HTTP 200 and a key set of at most 64 KiB.');
         }
 
         return $this->publicKeys($response->json('keys'));
@@ -99,7 +99,7 @@ final readonly class RemoteKeySet
     /** @return array<string, string> */
     private function publicKeys(mixed $document): array
     {
-        if (! is_array($document) || ! array_is_list($document) || $document === [] || count($document) > 32) {
+        if (! is_array($document) || ! array_is_list($document) || $document === [] || count($document) > Profile::MAX_KEYS) {
             throw new KeySetUnavailable('Expected a list of 1 to 32 public keys.');
         }
 

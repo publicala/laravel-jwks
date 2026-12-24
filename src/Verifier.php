@@ -28,7 +28,7 @@ final readonly class Verifier
         private bool $requireSubject = false,
     ) {
         if (trim($issuer) === '' || trim($audience) === '' || trim($type) === '' || $maxLifetimeSeconds < 1
-            || $maxLifetimeSeconds > 86400 || $leewaySeconds < 0 || $leewaySeconds > 60) {
+            || $maxLifetimeSeconds > Profile::MAX_LIFETIME || $leewaySeconds < 0 || $leewaySeconds > 60) {
             throw new InvalidArgumentException('Invalid token policy.');
         }
 
@@ -38,7 +38,7 @@ final readonly class Verifier
     /** @return array<string, mixed> */
     public function verify(#[SensitiveParameter] string $token): array
     {
-        if (strlen($token) > 16384 || ! preg_match('/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{86}$/D', $token)) {
+        if (strlen($token) > Profile::MAX_TOKEN_BYTES || ! preg_match('/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{86}$/D', $token)) {
             throw new InvalidToken('Malformed ES256 token.');
         }
 
@@ -46,7 +46,8 @@ final readonly class Verifier
             $encoder = new JoseEncoder;
             $parsed = (new Parser($encoder))->parse($token);
             // Preserve the wire types. The parser supplies a default typ and normalizes dates and aud.
-            $header = $encoder->jsonDecode($encoder->base64UrlDecode($parsed->headers()->toString()));
+            [$head, $body] = explode('.', $token);
+            $header = json_decode($encoder->base64UrlDecode($head), true);
             $kid = $header['kid'] ?? null;
             if (! is_string($kid) || $kid === '' || strlen($kid) > 128
                 || ($header['alg'] ?? null) !== 'ES256' || ($header['typ'] ?? null) !== $this->type
@@ -55,7 +56,7 @@ final readonly class Verifier
             }
 
             (new SignedWith(new Sha256, $this->keys->find($kid)))->assert($parsed);
-            $claims = $encoder->jsonDecode($encoder->base64UrlDecode($parsed->claims()->toString()));
+            $claims = (array) json_decode($encoder->base64UrlDecode($body));
         } catch (JwtException) {
             throw new InvalidToken('Invalid token.');
         }

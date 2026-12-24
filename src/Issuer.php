@@ -14,18 +14,22 @@ use Lcobucci\JWT\Encoding\JoseEncoder;
 use Lcobucci\JWT\Signer\Ecdsa\Sha256;
 use Lcobucci\JWT\Signer\Key\InMemory;
 use Lcobucci\JWT\Token\Builder;
+use LogicException;
 use OpenSSLAsymmetricKey;
 use SensitiveParameter;
 
 final readonly class Issuer
 {
+    /** @var non-empty-string */
+    private string $issuer;
+
     private InMemory $key;
 
     /** @var list<array<string, string>> */
     private array $keys;
 
     public function __construct(
-        private string $issuer,
+        string $issuer,
         #[SensitiveParameter] string $privatePem,
         string ...$additionalPublicPems,
     ) {
@@ -35,6 +39,11 @@ final readonly class Issuer
             throw new InvalidArgumentException('An issuer and a P-256 private key are required.');
         }
 
+        if (count($additionalPublicPems) >= Profile::MAX_KEYS) {
+            throw new InvalidArgumentException('Cannot publish more than 32 keys.');
+        }
+
+        $this->issuer = $issuer;
         $this->key = InMemory::plainText($privatePem);
         $keys = [self::publicJwk($key)];
 
@@ -63,15 +72,16 @@ final readonly class Issuer
         }
 
         // RFC 7638 orders the public members lexicographically. OpenSSL may omit leading zero bytes.
+        $encoder = new JoseEncoder;
         $point = [
             'crv' => 'P-256',
             'kty' => 'EC',
-            'x' => (new JoseEncoder)->base64UrlEncode(str_pad($details['ec']['x'], 32, "\0", STR_PAD_LEFT)),
-            'y' => (new JoseEncoder)->base64UrlEncode(str_pad($details['ec']['y'], 32, "\0", STR_PAD_LEFT)),
+            'x' => $encoder->base64UrlEncode(str_pad($details['ec']['x'], 32, "\0", STR_PAD_LEFT)),
+            'y' => $encoder->base64UrlEncode(str_pad($details['ec']['y'], 32, "\0", STR_PAD_LEFT)),
         ];
 
         return $point + [
-            'kid' => (new JoseEncoder)->base64UrlEncode(hash('sha256', json_encode($point, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES), true)),
+            'kid' => $encoder->base64UrlEncode(hash('sha256', json_encode($point, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES), true)),
             'alg' => 'ES256',
             'use' => 'sig',
         ];
@@ -81,6 +91,17 @@ final readonly class Issuer
     public function jwks(): array
     {
         return ['keys' => $this->keys];
+    }
+
+    /** @return array{keys: list<array<string, string>>} */
+    public function __debugInfo(): array
+    {
+        return $this->jwks();
+    }
+
+    public function __serialize(): never
+    {
+        throw new LogicException('A signing key cannot be serialized.');
     }
 
     public function response(int $maxAgeSeconds = 300): JsonResponse
@@ -95,7 +116,7 @@ final readonly class Issuer
         ]);
     }
 
-    /** @param  array<string, mixed>  $claims */
+    /** @param  array<array-key, mixed>  $claims */
     public function sign(
         string $audience,
         int $lifetimeSeconds,
@@ -103,7 +124,7 @@ final readonly class Issuer
         #[SensitiveParameter] ?string $subject = null,
         #[SensitiveParameter] array $claims = [],
     ): string {
-        if (trim($audience) === '' || trim($type) === '' || $lifetimeSeconds < 1 || $lifetimeSeconds > 86400 || ($subject !== null && trim($subject) === '')) {
+        if (trim($audience) === '' || trim($type) === '' || $lifetimeSeconds < 1 || $lifetimeSeconds > Profile::MAX_LIFETIME || ($subject !== null && trim($subject) === '')) {
             throw new InvalidArgumentException('Expected a lifetime of 1 to 86400 seconds and non-empty identifiers.');
         }
 
@@ -134,6 +155,11 @@ final readonly class Issuer
             $builder = $builder->withClaim($name, $value);
         }
 
-        return $builder->getToken(new Sha256, $this->key)->toString();
+        $token = $builder->getToken(new Sha256, $this->key)->toString();
+        if (strlen($token) > Profile::MAX_TOKEN_BYTES) {
+            throw new InvalidArgumentException('Token exceeds 16 KiB.');
+        }
+
+        return $token;
     }
 }

@@ -72,3 +72,17 @@ it('rejects invalid publication, lifetime and claim settings', function () {
         ->and(fn () => $issuer->sign('analytics', 86401, 'report+jwt'))->toThrow(InvalidArgumentException::class)
         ->and(fn () => $issuer->sign('analytics', 60, 'report+jwt', claims: ['' => 1]))->toThrow(InvalidArgumentException::class);
 });
+
+it('keeps signing material out of dumps and serialized jobs', function () {
+    $issuer = new Issuer('primary', keyPair()[0]);
+
+    expect($issuer->__debugInfo())->toBe($issuer->jwks())
+        ->and(fn () => serialize($issuer))->toThrow(LogicException::class);
+});
+
+it('stays within the limits enforced by the verifier', function () {
+    [$private, $public] = keyPair();
+    $issuer = new Issuer('primary', $private);
+    expect(fn () => new Issuer('primary', $private, ...array_fill(0, 32, $public)))->toThrow(InvalidArgumentException::class)
+        ->and(fn () => $issuer->sign('analytics', 60, 'report+jwt', claims: ['data' => str_repeat('a', 16384)]))->toThrow(InvalidArgumentException::class);
+});
