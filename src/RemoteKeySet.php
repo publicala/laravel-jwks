@@ -60,7 +60,7 @@ final readonly class RemoteKeySet
         }
 
         if (! isset($keys[$kid])) {
-            throw new InvalidToken('Unrecognized signing key.');
+            throw new InvalidToken('Unrecognized signing key.', InvalidTokenReason::UnknownKey);
         }
 
         return InMemory::plainText($keys[$kid]);

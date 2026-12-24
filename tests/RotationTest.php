@@ -14,7 +14,7 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
-use Publicala\Jwks\InvalidToken;
+use Publicala\Jwks\InvalidTokenReason;
 use Publicala\Jwks\Issuer;
 use Publicala\Jwks\KeySetUnavailable;
 use Publicala\Jwks\Verifier;
@@ -53,7 +53,7 @@ it('prepublishes a key and stops accepting a retired one after the cache expires
     Http::assertSentCount(1);
 
     $this->travel(61)->minutes();
-    expect(fn () => verifier()->verify($old))->toThrow(InvalidToken::class);
+    expect(refusal($old))->toBe(InvalidTokenReason::UnknownKey);
     verifier()->verify($new);
     Http::assertSentCount(2);
 });
@@ -65,9 +65,9 @@ it('limits early refreshes for unknown IDs and serializes only public keys', fun
     verifier()->verify($old->sign('analytics', 7200, 'report+jwt'));
     expect(Cache::get(cacheKey())['keys'])->toHaveCount(1)->each->toStartWith('-----BEGIN PUBLIC KEY-----');
     $token = $next->sign('analytics', 7200, 'report+jwt');
-    expect(fn () => verifier()->verify($token))->toThrow(InvalidToken::class);
+    expect(refusal($token))->toBe(InvalidTokenReason::UnknownKey);
     $this->travel(28)->seconds();
-    expect(fn () => verifier()->verify($token))->toThrow(InvalidToken::class);
+    expect(refusal($token))->toBe(InvalidTokenReason::UnknownKey);
     Http::assertSentCount(1);
     $this->travel(3)->seconds();
     expect(verifier()->verify($token))->toHaveKey('jti');
@@ -338,7 +338,7 @@ it('keeps a retired key out of a later outage', function () {
     $verify($old);
 
     $this->travel(31)->seconds();
-    expect(fn () => $verify($old))->toThrow(InvalidToken::class);
+    expect(refusal($old->sign('analytics', 7200, 'report+jwt')))->toBe(InvalidTokenReason::UnknownKey);
     $this->travel(61)->minutes();
     expect(fn () => $verify($old))->toThrow(KeySetUnavailable::class)
         ->and($verify($next))->toHaveKey('jti');
