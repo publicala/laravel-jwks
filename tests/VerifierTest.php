@@ -58,6 +58,9 @@ it('checks identity and lifetime on every call', function (array $overrides) {
     'missing issue time' => [['iat' => null]],
     'missing ID' => [['jti' => null]],
     'numeric string' => [['iat' => (string) time()]],
+    'invalid date type' => [['iat' => []]],
+    'empty subject' => [['sub' => ' ']],
+    'invalid ID type' => [['jti' => true]],
     'expired' => [['exp' => time() - 10]],
     'too long' => [['exp' => time() + 86400]],
     'future issuance with nbf' => [['iat' => time() + 30, 'nbf' => time() - 30]],
@@ -85,6 +88,19 @@ it('pins the type and refuses malformed tokens before fetching keys', function (
     publishKeys($issuer);
     expect((new Verifier('primary', 'analytics', KEY_URL, 120, 'example+jwt'))->verify($typed))->toHaveKey('jti');
 });
+
+it('requires an explicit type and a fixed header profile before fetching keys', function (array $header) {
+    $encoder = new JoseEncoder;
+    $encoded = $encoder->base64UrlEncode($encoder->jsonEncode($header + ['kid' => 'key', 'alg' => 'ES256']));
+    $token = $encoded.'.e30.'.$encoder->base64UrlEncode(str_repeat('a', 64));
+    $verifier = new Verifier('primary', 'analytics', KEY_URL, 120, 'JWT');
+    expect(fn () => $verifier->verify($token))->toThrow(InvalidToken::class);
+    Http::assertNothingSent();
+})->with([
+    'no explicit type' => [[]],
+    'other algorithm' => [['typ' => 'JWT', 'alg' => 'RS256']],
+    'extra field' => [['typ' => 'JWT', 'jku' => 'https://other.example/keys']],
+]);
 
 it('requires trusted configuration', function () {
     expect(fn () => verifier('http://issuer.example/keys'))->toThrow(InvalidArgumentException::class)

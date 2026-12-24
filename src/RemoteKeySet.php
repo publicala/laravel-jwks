@@ -36,10 +36,12 @@ final readonly class RemoteKeySet
     {
         $keys = Cache::get($this->cacheKey);
 
-        if (! isset($keys[$kid]) && ! Cache::has($this->cacheKey.':refresh')) {
+        if (! isset($keys[$kid])) {
             try {
-                $keys = Cache::lock($this->cacheKey.':lock', 10)
-                    ->block(5, fn (): ?array => $this->refresh($kid));
+                // A worker may have filled the cache between the first read and the cooldown check.
+                $keys = Cache::has($this->cacheKey.':refresh')
+                    ? Cache::get($this->cacheKey)
+                    : Cache::lock($this->cacheKey.':lock', 10)->block(5, fn (): ?array => $this->refresh($kid));
             } catch (LockTimeoutException $e) {
                 throw new KeySetUnavailable('Cannot retrieve the public keys.', previous: $e);
             }

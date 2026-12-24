@@ -42,19 +42,22 @@ it('limits early refreshes for unknown IDs and serializes only public keys', fun
     Http::assertSentCount(2);
 });
 
-it('rechecks the cache after acquiring a lock', function () {
+it('sees keys published by a concurrent worker', function (bool $cooldown) {
     [$pem, $public] = keyPair();
     $issuer = new Issuer('primary', $pem);
     $id = $issuer->jwks()['keys'][0]['kid'];
     $key = 'jwks:'.hash('sha256', '3600:'.KEY_URL);
-    Event::listen(CacheMissed::class, function (CacheMissed $event) use ($key, $id, $public): void {
+    Event::listen(CacheMissed::class, function (CacheMissed $event) use ($key, $id, $public, $cooldown): void {
         if ($event->key === $key) {
             Cache::put($key, [$id => $public], 60);
+            if ($cooldown) {
+                Cache::put($key.':refresh', true, 30);
+            }
         }
     });
     expect(verifier()->verify($issuer->sign('analytics', 7200, 'report+jwt')))->toHaveKey('jti');
     Http::assertNothingSent();
-});
+})->with(['under lock' => false, 'during cooldown' => true]);
 
 it('does not follow redirects or repeatedly fetch a failed endpoint', function () {
     Http::fake([KEY_URL => Http::response('', 302, ['Location' => 'https://other.example'])]);

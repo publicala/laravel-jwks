@@ -6,7 +6,7 @@ This package uses [lcobucci/jwt](https://github.com/lcobucci/jwt) and OpenSSL. I
 
 ## Install
 
-Use PHP 8.4 or later with OpenSSL and Sodium, Laravel 12 or 13 and a shared cache store that supports atomic locks. Install from GitHub with Composer.
+Use PHP 8.4 or later with OpenSSL and Sodium, Laravel 12 or 13 and a shared cache store that supports atomic locks. The package requires `lcobucci/jwt` 5.6.2 or later in the 5.x series. Install from GitHub with Composer.
 
 ```bash
 composer config repositories.publicala-jwks vcs https://github.com/publicala/laravel-jwks
