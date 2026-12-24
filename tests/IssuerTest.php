@@ -2,13 +2,14 @@
 
 declare(strict_types=1);
 
-use Firebase\JWT\JWT;
 use Illuminate\Support\Str;
 use Lcobucci\JWT\Encoding\JoseEncoder;
 use Lcobucci\JWT\Signer\Ecdsa\Sha256;
 use Lcobucci\JWT\Signer\Key\InMemory;
 use Lcobucci\JWT\Token\Parser;
 use Lcobucci\JWT\Validation\Constraint\SignedWith;
+use Lcobucci\JWT\Validation\Constraint\StrictValidAt;
+use Psr\Clock\ClockInterface;
 use Publicala\Jwks\Issuer;
 
 it('publishes the active key followed by a public rotation key', function () {
@@ -19,15 +20,23 @@ it('publishes the active key followed by a public rotation key', function () {
     [$first, $second] = $response->getData(true)['keys'];
 
     expect($response->headers->get('Content-Type'))->toBe('application/jwk-set+json')
-        ->and($response->getMaxAge())->toBe(3600)
+        ->and($response->getMaxAge())->toBe(300)
         ->and($first)->toHaveKeys(['kid', 'kty', 'crv', 'alg', 'use', 'x', 'y'])->toHaveCount(7)
-        ->and($first['kid'])->toBe(JWT::urlsafeB64Encode(hash('sha256', json_encode([
+        ->and($first['kid'])->toBe((new JoseEncoder)->base64UrlEncode(hash('sha256', json_encode([
             'crv' => 'P-256', 'kty' => 'EC', 'x' => $first['x'], 'y' => $first['y'],
         ], JSON_THROW_ON_ERROR), true)))
         ->and($second)->toBe((new Issuer('primary', $next))->jwks()['keys'][0]);
 
-    $token = (new Parser(new JoseEncoder))->parse($issuer->sign('analytics', 120, '42', ['account' => 7]));
+    $token = (new Parser(new JoseEncoder))->parse($issuer->sign('analytics', 120, 'report+jwt', '42', ['account' => 7]));
     (new SignedWith(new Sha256, InMemory::plainText($public)))->assert($token);
+
+    (new StrictValidAt(new class implements ClockInterface
+    {
+        public function now(): DateTimeImmutable
+        {
+            return new DateTimeImmutable;
+        }
+    }))->assert($token);
 
     expect($token->headers()->get('kid'))->toBe($first['kid'])
         ->and($token->claims()->get('iss'))->toBe('primary')
@@ -47,12 +56,19 @@ it('refuses invalid signing material and duplicate slots', function () {
 
 it('reserves registered claims', function (string $claim) {
     $issuer = new Issuer('primary', keyPair()[0]);
-    $issuer->sign('analytics', 60, claims: [$claim => 'override']);
+    $issuer->sign('analytics', 60, 'report+jwt', claims: [$claim => 'override']);
 })->with(['iss', 'aud', 'sub', 'iat', 'exp', 'jti', 'nbf'])->throws(InvalidArgumentException::class);
 
 it('requires a lifetime and identifiers', function () {
     $issuer = new Issuer('primary', keyPair()[0]);
-    expect(fn () => $issuer->sign('analytics', 0))->toThrow(InvalidArgumentException::class)
-        ->and(fn () => $issuer->sign(' ', 60))->toThrow(InvalidArgumentException::class)
-        ->and(fn () => $issuer->sign('analytics', 60, ''))->toThrow(InvalidArgumentException::class);
+    expect(fn () => $issuer->sign('analytics', 0, 'report+jwt'))->toThrow(InvalidArgumentException::class)
+        ->and(fn () => $issuer->sign(' ', 60, 'report+jwt'))->toThrow(InvalidArgumentException::class)
+        ->and(fn () => $issuer->sign('analytics', 60, 'report+jwt', ''))->toThrow(InvalidArgumentException::class);
+});
+
+it('rejects invalid publication, lifetime and claim settings', function () {
+    $issuer = new Issuer('primary', keyPair()[0]);
+    expect(fn () => $issuer->response(-1))->toThrow(InvalidArgumentException::class)
+        ->and(fn () => $issuer->sign('analytics', 86401, 'report+jwt'))->toThrow(InvalidArgumentException::class)
+        ->and(fn () => $issuer->sign('analytics', 60, 'report+jwt', claims: ['' => 1]))->toThrow(InvalidArgumentException::class);
 });

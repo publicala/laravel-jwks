@@ -23,7 +23,7 @@ function keyPair(string $curve = 'prime256v1'): array
 
 function verifier(string $url = KEY_URL): Verifier
 {
-    return new Verifier('primary', 'analytics', $url, 120);
+    return new Verifier('primary', 'analytics', $url, 7200, 'report+jwt');
 }
 
 function publishKeys(Issuer $issuer): void

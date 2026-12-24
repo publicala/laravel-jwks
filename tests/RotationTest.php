@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Illuminate\Cache\Events\CacheMissed;
+use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Http;
@@ -15,8 +16,8 @@ it('prepublishes a key and stops accepting a retired one after the cache expires
     [$b, $public] = keyPair();
     $first = new Issuer('primary', $a, $public);
     $last = new Issuer('primary', $b);
-    $old = $first->sign('analytics', 60);
-    $new = $last->sign('analytics', 60);
+    $old = $first->sign('analytics', 7200, 'report+jwt');
+    $new = $last->sign('analytics', 7200, 'report+jwt');
     Http::fake([KEY_URL => Http::sequence()->push($first->jwks())->push($last->jwks())]);
     verifier()->verify($old);
     verifier()->verify($new);
@@ -32,8 +33,8 @@ it('limits early refreshes for unknown IDs and serializes only public keys', fun
     $old = new Issuer('primary', keyPair()[0]);
     $next = new Issuer('primary', keyPair()[0]);
     Http::fake([KEY_URL => Http::sequence()->push($old->jwks())->push($next->jwks())]);
-    verifier()->verify($old->sign('analytics', 60));
-    $token = $next->sign('analytics', 60);
+    verifier()->verify($old->sign('analytics', 7200, 'report+jwt'));
+    $token = $next->sign('analytics', 7200, 'report+jwt');
     expect(fn () => verifier()->verify($token))->toThrow(InvalidToken::class);
     Http::assertSentCount(1);
     $this->travel(61)->seconds();
@@ -51,13 +52,13 @@ it('rechecks the cache after acquiring a lock', function () {
             Cache::put($key, [$id => $public], 60);
         }
     });
-    expect(verifier()->verify($issuer->sign('analytics', 60)))->toHaveKey('jti');
+    expect(verifier()->verify($issuer->sign('analytics', 7200, 'report+jwt')))->toHaveKey('jti');
     Http::assertNothingSent();
 });
 
 it('does not follow redirects or repeatedly fetch a failed endpoint', function () {
     Http::fake([KEY_URL => Http::response('', 302, ['Location' => 'https://other.example'])]);
-    $token = (new Issuer('primary', keyPair()[0]))->sign('analytics', 60);
+    $token = (new Issuer('primary', keyPair()[0]))->sign('analytics', 7200, 'report+jwt');
     expect(fn () => verifier()->verify($token))->toThrow(KeySetUnavailable::class)
         ->and(fn () => verifier()->verify($token))->toThrow(KeySetUnavailable::class);
     Http::assertSentCount(1);
@@ -65,7 +66,7 @@ it('does not follow redirects or repeatedly fetch a failed endpoint', function (
 
 it('reports connection errors separately from invalid tokens', function () {
     Http::fake([KEY_URL => Http::failedConnection()]);
-    verifier()->verify((new Issuer('primary', keyPair()[0]))->sign('analytics', 60));
+    verifier()->verify((new Issuer('primary', keyPair()[0]))->sign('analytics', 7200, 'report+jwt'));
 })->throws(KeySetUnavailable::class);
 
 it('rejects unusable key documents', function (string $problem) {
@@ -80,5 +81,14 @@ it('rejects unusable key documents', function (string $problem) {
         'invalid point' => [['x' => str_repeat('A', 43), 'y' => str_repeat('A', 43)] + $key],
     };
     Http::fake([KEY_URL => Http::response(['keys' => $keys])]);
-    verifier()->verify($issuer->sign('analytics', 60));
+    verifier()->verify($issuer->sign('analytics', 7200, 'report+jwt'));
 })->with(['empty', 'duplicate', 'private', 'wrong use', 'malformed', 'invalid point'])->throws(KeySetUnavailable::class);
+
+it('reports a lock timeout without fetching outside the lock', function () {
+    $issuer = new Issuer('primary', keyPair()[0]);
+    Cache::shouldReceive('get')->andReturnNull();
+    Cache::shouldReceive('has')->andReturnFalse();
+    Cache::shouldReceive('lock->block')->andThrow(new LockTimeoutException);
+    expect(fn () => verifier()->verify($issuer->sign('analytics', 60, 'report+jwt')))->toThrow(KeySetUnavailable::class);
+    Http::assertNothingSent();
+});

@@ -4,16 +4,22 @@ declare(strict_types=1);
 
 namespace Publicala\Jwks;
 
-use Firebase\JWT\JWT;
+use DateInterval;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
+use Lcobucci\JWT\Encoding\ChainedFormatter;
+use Lcobucci\JWT\Encoding\JoseEncoder;
+use Lcobucci\JWT\Signer\Ecdsa\Sha256;
+use Lcobucci\JWT\Signer\Key\InMemory;
+use Lcobucci\JWT\Token\Builder;
 use OpenSSLAsymmetricKey;
 use SensitiveParameter;
 
 final readonly class Issuer
 {
-    private OpenSSLAsymmetricKey $key;
+    private InMemory $key;
 
     /** @var list<array<string, string>> */
     private array $keys;
@@ -25,11 +31,11 @@ final readonly class Issuer
     ) {
         $key = openssl_pkey_get_private($privatePem);
 
-        if ($key === false || trim($issuer) === '') {
+        if ($key === false || $privatePem === '' || trim($issuer) === '') {
             throw new InvalidArgumentException('An issuer and a P-256 private key are required.');
         }
 
-        $this->key = $key;
+        $this->key = InMemory::plainText($privatePem);
         $keys = [self::publicJwk($key)];
 
         foreach ($additionalPublicPems as $pem) {
@@ -60,12 +66,12 @@ final readonly class Issuer
         $point = [
             'crv' => 'P-256',
             'kty' => 'EC',
-            'x' => JWT::urlsafeB64Encode(str_pad($details['ec']['x'], 32, "\0", STR_PAD_LEFT)),
-            'y' => JWT::urlsafeB64Encode(str_pad($details['ec']['y'], 32, "\0", STR_PAD_LEFT)),
+            'x' => (new JoseEncoder)->base64UrlEncode(str_pad($details['ec']['x'], 32, "\0", STR_PAD_LEFT)),
+            'y' => (new JoseEncoder)->base64UrlEncode(str_pad($details['ec']['y'], 32, "\0", STR_PAD_LEFT)),
         ];
 
         return $point + [
-            'kid' => JWT::urlsafeB64Encode(hash('sha256', json_encode($point, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES), true)),
+            'kid' => (new JoseEncoder)->base64UrlEncode(hash('sha256', json_encode($point, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES), true)),
             'alg' => 'ES256',
             'use' => 'sig',
         ];
@@ -77,11 +83,15 @@ final readonly class Issuer
         return ['keys' => $this->keys];
     }
 
-    public function response(): JsonResponse
+    public function response(int $maxAgeSeconds = 300): JsonResponse
     {
+        if ($maxAgeSeconds < 0) {
+            throw new InvalidArgumentException('Negative cache duration.');
+        }
+
         return new JsonResponse($this->jwks(), headers: [
             'Content-Type' => 'application/jwk-set+json',
-            'Cache-Control' => 'public, max-age=3600',
+            'Cache-Control' => 'public, max-age='.$maxAgeSeconds,
         ]);
     }
 
@@ -89,31 +99,41 @@ final readonly class Issuer
     public function sign(
         string $audience,
         int $lifetimeSeconds,
-        ?string $subject = null,
-        array $claims = [],
-        string $type = 'JWT',
+        string $type,
+        #[SensitiveParameter] ?string $subject = null,
+        #[SensitiveParameter] array $claims = [],
     ): string {
-        if (trim($audience) === '' || trim($type) === '' || $lifetimeSeconds < 1 || ($subject !== null && trim($subject) === '')) {
-            throw new InvalidArgumentException('Expected a positive lifetime and non-empty token identifiers.');
+        if (trim($audience) === '' || trim($type) === '' || $lifetimeSeconds < 1 || $lifetimeSeconds > 86400 || ($subject !== null && trim($subject) === '')) {
+            throw new InvalidArgumentException('Expected a lifetime of 1 to 86400 seconds and non-empty identifiers.');
         }
 
         if (array_intersect(array_keys($claims), ['iss', 'aud', 'sub', 'iat', 'exp', 'nbf', 'jti'])) {
             throw new InvalidArgumentException('Registered claims are reserved.');
         }
 
-        $now = time();
-        $payload = [
-            'iss' => $this->issuer,
-            'aud' => $audience,
-            'iat' => $now,
-            'exp' => $now + $lifetimeSeconds,
-            'jti' => (string) Str::uuid(),
-        ];
+        $now = Carbon::now()->toImmutable();
+        $builder = (new Builder(new JoseEncoder, ChainedFormatter::withUnixTimestampDates()))
+            ->withHeader('kid', $this->keys[0]['kid'])
+            ->withHeader('typ', $type)
+            ->issuedBy($this->issuer)
+            ->permittedFor($audience)
+            ->identifiedBy(Str::uuid()->toString())
+            ->issuedAt($now)
+            ->canOnlyBeUsedAfter($now)
+            ->expiresAt($now->add(new DateInterval("PT{$lifetimeSeconds}S")));
 
         if ($subject !== null) {
-            $payload['sub'] = $subject;
+            $builder = $builder->relatedTo($subject);
         }
 
-        return JWT::encode($payload + $claims, $this->key, 'ES256', $this->keys[0]['kid'], ['typ' => $type]);
+        foreach ($claims as $name => $value) {
+            if (! is_string($name) || $name === '') {
+                throw new InvalidArgumentException('Expected a non-empty claim name.');
+            }
+
+            $builder = $builder->withClaim($name, $value);
+        }
+
+        return $builder->getToken(new Sha256, $this->key)->toString();
     }
 }

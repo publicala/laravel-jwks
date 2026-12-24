@@ -4,11 +4,14 @@ declare(strict_types=1);
 
 namespace Publicala\Jwks;
 
-use DomainException;
-use Firebase\JWT\JWT;
+use Illuminate\Support\Carbon;
 use InvalidArgumentException;
+use Lcobucci\JWT\Encoding\JoseEncoder;
+use Lcobucci\JWT\Exception as JwtException;
+use Lcobucci\JWT\Signer\Ecdsa\Sha256;
+use Lcobucci\JWT\Token\Parser;
+use Lcobucci\JWT\Validation\Constraint\SignedWith;
 use SensitiveParameter;
-use UnexpectedValueException;
 
 final readonly class Verifier
 {
@@ -19,11 +22,14 @@ final readonly class Verifier
         private string $audience,
         string $jwksUrl,
         private int $maxLifetimeSeconds,
-        private string $type = 'JWT',
+        private string $type,
         int $cacheSeconds = 3600,
+        private int $leewaySeconds = 0,
+        private bool $requireSubject = false,
     ) {
-        if (trim($issuer) === '' || trim($audience) === '' || trim($type) === '' || $maxLifetimeSeconds < 1) {
-            throw new InvalidArgumentException('Configure issuer, audience, type and maximum lifetime.');
+        if (trim($issuer) === '' || trim($audience) === '' || trim($type) === '' || $maxLifetimeSeconds < 1
+            || $maxLifetimeSeconds > 86400 || $leewaySeconds < 0 || $leewaySeconds > 60) {
+            throw new InvalidArgumentException('Invalid token policy.');
         }
 
         $this->keys = new RemoteKeySet($jwksUrl, $cacheSeconds);
@@ -32,13 +38,26 @@ final readonly class Verifier
     /** @return array<string, mixed> */
     public function verify(#[SensitiveParameter] string $token): array
     {
-        $kid = $this->keyId($token);
-        $key = $this->keys->find($kid);
+        if (strlen($token) > 16384 || ! preg_match('/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{86}$/D', $token)) {
+            throw new InvalidToken('Malformed ES256 token.');
+        }
 
         try {
-            $claims = (array) JWT::decode($token, $key);
-        } catch (UnexpectedValueException|DomainException|InvalidArgumentException) {
-            throw new InvalidToken('Invalid or expired token.');
+            $encoder = new JoseEncoder;
+            $parsed = (new Parser($encoder))->parse($token);
+            // Preserve the wire types. The parser supplies a default typ and normalizes dates and aud.
+            $header = $encoder->jsonDecode($encoder->base64UrlDecode($parsed->headers()->toString()));
+            $kid = $header['kid'] ?? null;
+            if (! is_string($kid) || $kid === '' || strlen($kid) > 128
+                || ($header['alg'] ?? null) !== 'ES256' || ($header['typ'] ?? null) !== $this->type
+                || array_diff(array_keys($header), ['alg', 'kid', 'typ'])) {
+                throw new InvalidToken('Unexpected token header.');
+            }
+
+            (new SignedWith(new Sha256, $this->keys->find($kid)))->assert($parsed);
+            $claims = $encoder->jsonDecode($encoder->base64UrlDecode($parsed->claims()->toString()));
+        } catch (JwtException) {
+            throw new InvalidToken('Invalid token.');
         }
 
         $audience = $claims['aud'] ?? null;
@@ -46,12 +65,21 @@ final readonly class Verifier
             throw new InvalidToken('Unexpected issuer or audience.');
         }
 
+        if (! is_string($claims['jti'] ?? null) || trim($claims['jti']) === '') {
+            throw new InvalidToken('Missing token ID.');
+        }
+
+        if (($this->requireSubject || array_key_exists('sub', $claims)) && (! is_string($claims['sub'] ?? null) || trim($claims['sub']) === '')) {
+            throw new InvalidToken('Invalid subject.');
+        }
+
         $issued = $this->date($claims['iat'] ?? null);
         $expires = $this->date($claims['exp'] ?? null);
         $start = array_key_exists('nbf', $claims) ? $this->date($claims['nbf']) : $issued;
-        $now = microtime(true);
+        $now = (float) Carbon::now()->format('U.u');
 
-        if ($issued > $now || $start > $now || $expires <= $now || round($expires - $issued, 6) > $this->maxLifetimeSeconds) {
+        if (max($issued, $start) > $now + $this->leewaySeconds || $expires <= $now - $this->leewaySeconds
+            || $expires <= max($issued, $start) || round($expires - $issued, 6) > $this->maxLifetimeSeconds) {
             throw new InvalidToken('Invalid token lifetime.');
         }
 
@@ -65,23 +93,5 @@ final readonly class Verifier
         }
 
         return (float) $value;
-    }
-
-    private function keyId(#[SensitiveParameter] string $token): string
-    {
-        if (strlen($token) > 16384 || ! preg_match('/^([A-Za-z0-9_-]+)\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]{86}$/D', $token, $parts)) {
-            throw new InvalidToken('Malformed ES256 token.');
-        }
-
-        $header = json_decode(JWT::urlsafeB64Decode($parts[1]), true);
-        $kid = $header['kid'] ?? null;
-
-        if (! is_string($kid) || $kid === '' || strlen($kid) > 128
-            || ($header['alg'] ?? null) !== 'ES256' || ($header['typ'] ?? null) !== $this->type
-            || array_diff(array_keys($header), ['alg', 'kid', 'typ'])) {
-            throw new InvalidToken('Unexpected token header.');
-        }
-
-        return $kid;
     }
 }

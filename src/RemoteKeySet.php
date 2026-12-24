@@ -4,17 +4,19 @@ declare(strict_types=1);
 
 namespace Publicala\Jwks;
 
-use Firebase\JWT\JWK;
-use Firebase\JWT\Key;
 use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use InvalidArgumentException;
+use Lcobucci\JWT\Signer\Key\InMemory;
 
 /** @internal */
 final readonly class RemoteKeySet
 {
+    // RFC 5480 SubjectPublicKeyInfo for an uncompressed P-256 point, followed by X and Y.
+    private const string P256_PREFIX = '3059301306072a8648ce3d020106082a8648ce3d03010703420004';
+
     private string $cacheKey;
 
     public function __construct(private string $url, private int $cacheSeconds)
@@ -30,40 +32,53 @@ final readonly class RemoteKeySet
         $this->cacheKey = 'jwks:'.hash('sha256', $cacheSeconds.':'.$url);
     }
 
-    public function find(string $kid): Key
+    public function find(string $kid): InMemory
     {
         $keys = Cache::get($this->cacheKey);
 
-        if (! isset($keys[$kid])) {
+        if (! isset($keys[$kid]) && ! Cache::has($this->cacheKey.':refresh')) {
             try {
                 $keys = Cache::lock($this->cacheKey.':lock', 10)
-                    ->block(5, fn (): array => $this->refresh($kid));
+                    ->block(5, fn (): ?array => $this->refresh($kid));
             } catch (LockTimeoutException $e) {
                 throw new KeySetUnavailable('Cannot retrieve the public keys.', previous: $e);
             }
+        }
+
+        if ($keys === null) {
+            throw new KeySetUnavailable('Key refresh temporarily unavailable.');
         }
 
         if (! isset($keys[$kid])) {
             throw new InvalidToken('Unrecognized signing key.');
         }
 
-        return new Key($keys[$kid], 'ES256');
+        return InMemory::plainText($keys[$kid]);
     }
 
-    /** @return array<string, string> */
-    private function refresh(string $kid): array
+    /** @return array<string, string>|null */
+    private function refresh(string $kid): ?array
     {
         $keys = Cache::get($this->cacheKey);
 
         // Another worker may have refreshed while this request waited for the lock.
-        if (isset($keys[$kid])) {
+        if (isset($keys[$kid]) || Cache::has($this->cacheKey.':refresh')) {
             return $keys;
         }
 
-        if (! Cache::add($this->cacheKey.':refresh', true, min(30, $this->cacheSeconds))) {
-            return $keys ?? throw new KeySetUnavailable('Key refresh temporarily unavailable.');
-        }
+        try {
+            $fresh = $this->fetch();
+            Cache::put($this->cacheKey, $fresh, $this->cacheSeconds);
 
+            return $fresh;
+        } finally {
+            Cache::put($this->cacheKey.':refresh', true, min(30, $this->cacheSeconds));
+        }
+    }
+
+    /** @return array<string, string> */
+    private function fetch(): array
+    {
         try {
             $response = Http::accept('application/jwk-set+json, application/json')
                 ->withoutRedirecting()
@@ -74,14 +89,11 @@ final readonly class RemoteKeySet
             throw new KeySetUnavailable('Cannot reach the key endpoint.', previous: $e);
         }
 
-        if (! $response->ok()) {
+        if (! $response->ok() || strlen($response->body()) > 65536) {
             throw new KeySetUnavailable('The key endpoint did not return HTTP 200.');
         }
 
-        $keys = $this->publicKeys($response->json('keys'));
-        Cache::put($this->cacheKey, $keys, $this->cacheSeconds);
-
-        return $keys;
+        return $this->publicKeys($response->json('keys'));
     }
 
     /** @return array<string, string> */
@@ -111,8 +123,10 @@ final readonly class RemoteKeySet
                 }
             }
 
-            $pem = JWK::parseKey($jwk)?->getKeyMaterial();
-            if (! is_string($pem) || openssl_pkey_get_public($pem) === false) {
+            $point = base64_decode(strtr($jwk['x'], '-_', '+/')).base64_decode(strtr($jwk['y'], '-_', '+/'));
+            $der = hex2bin(self::P256_PREFIX).$point;
+            $pem = "-----BEGIN PUBLIC KEY-----\n".chunk_split(base64_encode($der), 64, "\n").'-----END PUBLIC KEY-----';
+            if (openssl_pkey_get_public($pem) === false) {
                 throw new KeySetUnavailable('Invalid public key.');
             }
 
