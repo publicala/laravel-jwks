@@ -52,7 +52,7 @@ final readonly class Issuer
     private static function publicJwk(OpenSSLAsymmetricKey $key): array
     {
         $details = openssl_pkey_get_details($key);
-        if (($details['ec']['curve_name'] ?? null) !== 'prime256v1') {
+        if ($details === false || ($details['ec']['curve_name'] ?? null) !== 'prime256v1') {
             throw new InvalidArgumentException('Expected a P-256 key.');
         }
 

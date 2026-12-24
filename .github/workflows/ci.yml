@@ -35,6 +35,9 @@ jobs:
     uses: ./.github/workflows/tests.yml
 
   changes:
+    permissions:
+      contents: read
+      pull-requests: read
     # Path router for the release family. The release-family callers scope to a
     # subset of paths; this job computes the path-filter outputs they read.
     # Skipped on workflow_dispatch, where there is no diff base and the
@@ -143,4 +146,4 @@ jobs:
     permissions:
       contents: write
       checks: read
-    uses: ./.github/workflows/release.yml
+    uses: publicala/.github/.github/workflows/changelog-release.yml@478c7716036b7de4273b70bbaab779fd30f29248

@@ -8,7 +8,6 @@ use DomainException;
 use Firebase\JWT\JWT;
 use InvalidArgumentException;
 use SensitiveParameter;
-use TypeError;
 use UnexpectedValueException;
 
 final readonly class Verifier
@@ -38,7 +37,7 @@ final readonly class Verifier
 
         try {
             $claims = (array) JWT::decode($token, $key);
-        } catch (UnexpectedValueException|DomainException|InvalidArgumentException|TypeError) {
+        } catch (UnexpectedValueException|DomainException|InvalidArgumentException) {
             throw new InvalidToken('Invalid or expired token.');
         }
 

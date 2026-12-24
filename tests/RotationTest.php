@@ -2,7 +2,9 @@
 
 declare(strict_types=1);
 
+use Illuminate\Cache\Events\CacheMissed;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Http;
 use Publicala\Jwks\InvalidToken;
 use Publicala\Jwks\Issuer;
@@ -44,7 +46,11 @@ it('rechecks the cache after acquiring a lock', function () {
     $issuer = new Issuer('primary', $pem);
     $id = $issuer->jwks()['keys'][0]['kid'];
     $key = 'jwks:'.hash('sha256', '3600:'.KEY_URL);
-    Cache::partialMock()->shouldReceive('get')->with($key)->twice()->andReturn(null, [$id => $public]);
+    Event::listen(CacheMissed::class, function (CacheMissed $event) use ($key, $id, $public): void {
+        if ($event->key === $key) {
+            Cache::put($key, [$id => $public], 60);
+        }
+    });
     expect(verifier()->verify($issuer->sign('analytics', 60)))->toHaveKey('jti');
     Http::assertNothingSent();
 });

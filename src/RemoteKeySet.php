@@ -38,7 +38,7 @@ final readonly class RemoteKeySet
             try {
                 $keys = Cache::lock($this->cacheKey.':lock', 10)
                     ->block(5, fn (): array => $this->refresh($kid));
-            } catch (LockTimeoutException|ConnectionException $e) {
+            } catch (LockTimeoutException $e) {
                 throw new KeySetUnavailable('Cannot retrieve the public keys.', previous: $e);
             }
         }
@@ -64,11 +64,15 @@ final readonly class RemoteKeySet
             return $keys ?? throw new KeySetUnavailable('Key refresh temporarily unavailable.');
         }
 
-        $response = Http::accept('application/jwk-set+json, application/json')
-            ->withoutRedirecting()
-            ->connectTimeout(2)
-            ->timeout(4)
-            ->get($this->url);
+        try {
+            $response = Http::accept('application/jwk-set+json, application/json')
+                ->withoutRedirecting()
+                ->connectTimeout(2)
+                ->timeout(4)
+                ->get($this->url);
+        } catch (ConnectionException $e) {
+            throw new KeySetUnavailable('Cannot reach the key endpoint.', previous: $e);
+        }
 
         if (! $response->ok()) {
             throw new KeySetUnavailable('The key endpoint did not return HTTP 200.');
