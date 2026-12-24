@@ -28,7 +28,17 @@ function verifier(string $url = KEY_URL): Verifier
 
 function cacheKey(): string
 {
-    return 'jwks:'.hash('sha256', '3600:'.KEY_URL);
+    return 'jwks:'.hash('sha256', '3600:86400:'.KEY_URL);
+}
+
+/** @param  array<string, string>  $keys */
+function storedKeys(array $keys, int $freshSeconds = 3600): array
+{
+    return [
+        'keys' => $keys,
+        'fresh_until' => now()->addSeconds($freshSeconds)->getTimestampMs(),
+        'usable_until' => now()->addDay()->getTimestampMs(),
+    ];
 }
 
 function publishKeys(Issuer $issuer): void

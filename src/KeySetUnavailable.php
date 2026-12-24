@@ -6,4 +6,4 @@ namespace Publicala\Jwks;
 
 use RuntimeException;
 
-final class KeySetUnavailable extends RuntimeException {}
+class KeySetUnavailable extends RuntimeException {}
