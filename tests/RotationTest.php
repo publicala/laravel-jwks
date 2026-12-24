@@ -1,0 +1,78 @@
+<?php
+
+declare(strict_types=1);
+
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Http;
+use Publicala\Jwks\InvalidToken;
+use Publicala\Jwks\Issuer;
+use Publicala\Jwks\KeySetUnavailable;
+
+it('prepublishes a key and stops accepting a retired one after the cache expires', function () {
+    [$a] = keyPair();
+    [$b, $public] = keyPair();
+    $first = new Issuer('primary', $a, $public);
+    $last = new Issuer('primary', $b);
+    $old = $first->sign('analytics', 60);
+    $new = $last->sign('analytics', 60);
+    Http::fake([KEY_URL => Http::sequence()->push($first->jwks())->push($last->jwks())]);
+    verifier()->verify($old);
+    verifier()->verify($new);
+    Http::assertSentCount(1);
+
+    $this->travel(61)->minutes();
+    expect(fn () => verifier()->verify($old))->toThrow(InvalidToken::class);
+    verifier()->verify($new);
+    Http::assertSentCount(2);
+});
+
+it('limits early refreshes for unknown IDs and serializes only public keys', function () {
+    $old = new Issuer('primary', keyPair()[0]);
+    $next = new Issuer('primary', keyPair()[0]);
+    Http::fake([KEY_URL => Http::sequence()->push($old->jwks())->push($next->jwks())]);
+    verifier()->verify($old->sign('analytics', 60));
+    $token = $next->sign('analytics', 60);
+    expect(fn () => verifier()->verify($token))->toThrow(InvalidToken::class);
+    Http::assertSentCount(1);
+    $this->travel(61)->seconds();
+    expect(verifier()->verify($token))->toHaveKey('jti');
+    Http::assertSentCount(2);
+});
+
+it('rechecks the cache after acquiring a lock', function () {
+    [$pem, $public] = keyPair();
+    $issuer = new Issuer('primary', $pem);
+    $id = $issuer->jwks()['keys'][0]['kid'];
+    $key = 'jwks:'.hash('sha256', '3600:'.KEY_URL);
+    Cache::partialMock()->shouldReceive('get')->with($key)->twice()->andReturn(null, [$id => $public]);
+    expect(verifier()->verify($issuer->sign('analytics', 60)))->toHaveKey('jti');
+    Http::assertNothingSent();
+});
+
+it('does not follow redirects or repeatedly fetch a failed endpoint', function () {
+    Http::fake([KEY_URL => Http::response('', 302, ['Location' => 'https://other.example'])]);
+    $token = (new Issuer('primary', keyPair()[0]))->sign('analytics', 60);
+    expect(fn () => verifier()->verify($token))->toThrow(KeySetUnavailable::class)
+        ->and(fn () => verifier()->verify($token))->toThrow(KeySetUnavailable::class);
+    Http::assertSentCount(1);
+});
+
+it('reports connection errors separately from invalid tokens', function () {
+    Http::fake([KEY_URL => Http::failedConnection()]);
+    verifier()->verify((new Issuer('primary', keyPair()[0]))->sign('analytics', 60));
+})->throws(KeySetUnavailable::class);
+
+it('rejects unusable key documents', function (string $problem) {
+    $issuer = new Issuer('primary', keyPair()[0]);
+    $key = $issuer->jwks()['keys'][0];
+    $keys = match ($problem) {
+        'empty' => [],
+        'duplicate' => [$key, $key],
+        'private' => [$key + ['d' => 'private']],
+        'wrong use' => [['use' => 'enc'] + $key],
+        'malformed' => [['x' => 'short'] + $key],
+        'invalid point' => [['x' => str_repeat('A', 43), 'y' => str_repeat('A', 43)] + $key],
+    };
+    Http::fake([KEY_URL => Http::response(['keys' => $keys])]);
+    verifier()->verify($issuer->sign('analytics', 60));
+})->with(['empty', 'duplicate', 'private', 'wrong use', 'malformed', 'invalid point'])->throws(KeySetUnavailable::class);
