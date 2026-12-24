@@ -17,13 +17,15 @@ use Lcobucci\JWT\Token\Builder;
 use LogicException;
 use OpenSSLAsymmetricKey;
 use SensitiveParameter;
+use SensitiveParameterValue;
 
 final readonly class Issuer
 {
     /** @var non-empty-string */
     private string $issuer;
 
-    private InMemory $key;
+    // Dumpers read private properties even when a class declares __debugInfo().
+    private SensitiveParameterValue $privatePem;
 
     /** @var list<array<string, string>> */
     private array $keys;
@@ -33,9 +35,14 @@ final readonly class Issuer
         #[SensitiveParameter] string $privatePem,
         string ...$additionalPublicPems,
     ) {
+        // OpenSSL would read a path again for every signature, so a replaced file would no longer match the key ID.
+        if (str_starts_with($privatePem, 'file://')) {
+            throw new InvalidArgumentException('Expected the contents of the private key instead of its path.');
+        }
+
         $key = openssl_pkey_get_private($privatePem);
 
-        if ($key === false || $privatePem === '' || trim($issuer) === '') {
+        if ($key === false || trim($issuer) === '') {
             throw new InvalidArgumentException('An issuer and a P-256 private key are required.');
         }
 
@@ -44,7 +51,7 @@ final readonly class Issuer
         }
 
         $this->issuer = $issuer;
-        $this->key = InMemory::plainText($privatePem);
+        $this->privatePem = new SensitiveParameterValue($privatePem);
         $keys = [self::publicJwk($key)];
 
         foreach ($additionalPublicPems as $pem) {
@@ -91,12 +98,6 @@ final readonly class Issuer
     public function jwks(): array
     {
         return ['keys' => $this->keys];
-    }
-
-    /** @return array{keys: list<array<string, string>>} */
-    public function __debugInfo(): array
-    {
-        return $this->jwks();
     }
 
     public function __serialize(): never
@@ -155,7 +156,7 @@ final readonly class Issuer
             $builder = $builder->withClaim($name, $value);
         }
 
-        $token = $builder->getToken(new Sha256, $this->key)->toString();
+        $token = $builder->getToken(new Sha256, InMemory::plainText($this->privatePem->getValue()))->toString();
         if (strlen($token) > Profile::MAX_TOKEN_BYTES) {
             throw new InvalidArgumentException('Token exceeds 16 KiB.');
         }
