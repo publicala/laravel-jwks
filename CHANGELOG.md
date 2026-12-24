@@ -3,7 +3,7 @@
 ## v0.3.0
 
 - Add `reason` to `InvalidToken`, an `InvalidTokenReason` that says why the token was refused. The constructor of `InvalidToken` now requires it.
-- Give a wrong issuer and a wrong audience their own messages, and the same for a malformed payload and a wrong signature, and for a token that is not valid yet, one that expired and one with an invalid lifetime. The verifier accepts and refuses the same tokens as before.
+- Give each reason its own message. A wrong issuer and a wrong audience shared one, and so did a malformed token and a wrong signature, and the lifetime rules. The verifier accepts and refuses the same tokens as before.
 
 ## v0.2.0
 

@@ -6,6 +6,7 @@ namespace Publicala\Jwks;
 
 use Illuminate\Support\Carbon;
 use InvalidArgumentException;
+use JsonException;
 use Lcobucci\JWT\Encoding\JoseEncoder;
 use Lcobucci\JWT\Exception as JwtException;
 use Lcobucci\JWT\Signer\Ecdsa\Sha256;
@@ -49,8 +50,9 @@ final readonly class Verifier
             // Preserve the wire types. The parser supplies a default typ and normalizes dates and aud.
             [$head, $body] = explode('.', $token);
             $header = json_decode($encoder->base64UrlDecode($head), true);
-            $claims = (array) json_decode($encoder->base64UrlDecode($body));
-        } catch (JwtException) {
+            // The parser accepts names that an object cannot hold, so this decode can fail on its own.
+            $claims = (array) json_decode($encoder->base64UrlDecode($body), flags: JSON_THROW_ON_ERROR);
+        } catch (JwtException|JsonException) {
             throw new InvalidToken('Malformed token.', InvalidTokenReason::Malformed);
         }
 
@@ -89,16 +91,16 @@ final readonly class Verifier
         $start = array_key_exists('nbf', $claims) ? $this->date($claims['nbf']) : $issued;
         $now = (float) Carbon::now()->format('U.u');
 
+        if ($expires <= max($issued, $start) || round($expires - $issued, 6) > $this->maxLifetimeSeconds) {
+            throw new InvalidToken('Invalid token lifetime.', InvalidTokenReason::InvalidLifetime);
+        }
+
         if (max($issued, $start) > $now + $this->leewaySeconds) {
             throw new InvalidToken('The token is not valid yet.', InvalidTokenReason::NotYetValid);
         }
 
         if ($expires <= $now - $this->leewaySeconds) {
             throw new InvalidToken('The token expired.', InvalidTokenReason::Expired);
-        }
-
-        if ($expires <= max($issued, $start) || round($expires - $issued, 6) > $this->maxLifetimeSeconds) {
-            throw new InvalidToken('Invalid token lifetime.', InvalidTokenReason::InvalidLifetime);
         }
 
         return $claims;

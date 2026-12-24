@@ -10,7 +10,7 @@ Use PHP 8.4 or later with OpenSSL and Sodium, Laravel 12 or 13 and a shared cach
 
 ```bash
 composer config repositories.publicala-jwks vcs https://github.com/publicala/laravel-jwks
-composer require publicala/laravel-jwks:^0.2
+composer require publicala/laravel-jwks:^0.3
 ```
 
 ## Publish keys and issue tokens
@@ -78,7 +78,7 @@ try {
 
 Nested claims come back as objects, so `['account' => ['id' => 7]]` is read as `$claims['account']->id`. Lists stay arrays. Send large identifiers as strings, because an integer beyond the PHP range comes back as a rounded float.
 
-`InvalidToken` means the token is refused. Its `reason` is an `InvalidTokenReason`, for your logs or to tell an expired token from the rest. Do not send it to the caller. `KeySetUnavailable` means the verifier could not get the keys to check it, so the same token can pass later. An exception from the cache store is not wrapped.
+`InvalidToken` means the token is refused. Its `reason` is an `InvalidTokenReason`, for your logs or to tell an expired token from the rest. `Expired` and `NotYetValid` mean that the token breaks no other rule: only the clock refuses it. Do not send the reason to the caller. `KeySetUnavailable` means the verifier could not get the keys to check it, so the same token can pass later. An exception from the cache store is not wrapped.
 
 Validate application claims before authorizing a request. Check the subject and account against the requested resource. For a one-time operation, atomically consume an issuer-scoped unique identifier until expiry. A successful verification alone permits repeated use of a token during its lifetime.
 

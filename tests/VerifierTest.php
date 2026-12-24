@@ -59,12 +59,14 @@ it('says which identity or lifetime rule a token breaks', function (array $overr
     'missing issue time' => [['iat' => null], InvalidTokenReason::InvalidDate],
     'missing ID' => [['jti' => null], InvalidTokenReason::MissingTokenId],
     'numeric string' => [['iat' => (string) time()], InvalidTokenReason::InvalidDate],
-    'invalid date type' => [['iat' => []], InvalidTokenReason::InvalidDate],
+    'invalid date type' => [['iat' => []], InvalidTokenReason::Malformed],
     'empty subject' => [['sub' => ' '], InvalidTokenReason::InvalidSubject],
     'blank ID' => [['jti' => ' '], InvalidTokenReason::MissingTokenId],
     'invalid ID type' => [['jti' => true], InvalidTokenReason::MissingTokenId],
     'expired' => [['iat' => time() - 60, 'exp' => time() - 10], InvalidTokenReason::Expired],
     'too long' => [['exp' => time() + 86400], InvalidTokenReason::InvalidLifetime],
+    'too long and expired' => [['iat' => time() - 7200, 'exp' => time() - 60], InvalidTokenReason::InvalidLifetime],
+    'expired before a future issuance' => [['iat' => time() + 30, 'exp' => time() - 10], InvalidTokenReason::InvalidLifetime],
     'future issuance with nbf' => [['iat' => time() + 30, 'nbf' => time() - 30], InvalidTokenReason::NotYetValid],
     'not active' => [['nbf' => time() + 30], InvalidTokenReason::NotYetValid],
 ]);
@@ -154,12 +156,11 @@ it('refuses oversized tokens and short signatures before fetching keys', functio
     Http::assertNothingSent();
 })->with(['oversized' => [16384, 64], 'short signature' => [1, 63]]);
 
-it('refuses a payload that is not JSON as malformed before fetching keys', function () {
-    $encoder = new JoseEncoder;
+it('refuses a payload it cannot read as malformed before fetching keys', function (string $payload) {
     [$header, , $signature] = explode('.', signedFixture(keyPair()[0], 'key'));
-    expect(refusal($header.'.'.$encoder->base64UrlEncode('claims').'.'.$signature))->toBe(InvalidTokenReason::Malformed);
+    expect(refusal($header.'.'.(new JoseEncoder)->base64UrlEncode($payload).'.'.$signature))->toBe(InvalidTokenReason::Malformed);
     Http::assertNothingSent();
-});
+})->with(['not JSON' => ['claims'], 'a name no object can hold' => ['{"\u0000name": 1}']]);
 
 it('requires trusted configuration', function () {
     expect(fn () => verifier('http://issuer.example/keys'))->toThrow(InvalidArgumentException::class)
