@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace Publicala\Jwks;
 
 use Illuminate\Contracts\Cache\LockTimeoutException;
-use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\Client\HttpClientException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use InvalidArgumentException;
@@ -16,6 +16,10 @@ final readonly class RemoteKeySet
 {
     // RFC 5480 SubjectPublicKeyInfo for an uncompressed P-256 point, followed by X and Y.
     private const string P256_PREFIX = '3059301306072a8648ce3d020106082a8648ce3d03010703420004';
+
+    private const string REFRESH_SUCCEEDED = 'succeeded';
+
+    private const string REFRESH_FAILED = 'failed';
 
     private string $cacheKey;
 
@@ -38,17 +42,16 @@ final readonly class RemoteKeySet
 
         if (! isset($keys[$kid])) {
             try {
-                // A worker may have filled the cache between the first read and the cooldown check.
-                $keys = Cache::has($this->cacheKey.':refresh')
-                    ? Cache::get($this->cacheKey)
-                    : Cache::lock($this->cacheKey.':lock', 10)->block(5, fn (): ?array => $this->refresh($kid));
+                // Another worker may refresh the keys before this check, or while this one waits for the lock.
+                $keys = $this->settledKeys($kid)
+                    ?? Cache::lock($this->cacheKey.':lock', 10)->block(5, fn (): array => $this->settledKeys($kid) ?? $this->refresh());
             } catch (LockTimeoutException $e) {
-                throw new KeySetUnavailable('Cannot retrieve the public keys.', previous: $e);
-            }
-        }
+                $keys = Cache::get($this->cacheKey);
 
-        if ($keys === null) {
-            throw new KeySetUnavailable('Key refresh temporarily unavailable.');
+                if (! isset($keys[$kid])) {
+                    throw new KeySetUnavailable('Cannot retrieve the public keys.', previous: $e);
+                }
+            }
         }
 
         if (! isset($keys[$kid])) {
@@ -58,23 +61,45 @@ final readonly class RemoteKeySet
         return InMemory::plainText($keys[$kid]);
     }
 
-    /** @return array<string, string>|null */
-    private function refresh(string $kid): ?array
+    /**
+     * Returns the cached keys when they settle the lookup, or null when a refresh may run.
+     *
+     * @phpstan-impure
+     *
+     * @return array<string, string>|null
+     */
+    private function settledKeys(string $kid): ?array
     {
+        // A refresh stores its keys before its outcome, so read them in the opposite order.
+        $outcome = Cache::get($this->cacheKey.':refresh');
         $keys = Cache::get($this->cacheKey);
 
-        // Another worker may have refreshed while this request waited for the lock.
-        if (isset($keys[$kid]) || Cache::has($this->cacheKey.':refresh')) {
+        if (isset($keys[$kid])) {
             return $keys;
         }
 
-        try {
-            $fresh = $this->fetch();
-            Cache::put($this->cacheKey, $fresh, $this->cacheSeconds);
+        if ($outcome === self::REFRESH_FAILED) {
+            throw new KeySetUnavailable('Key refresh temporarily unavailable.');
+        }
 
-            return $fresh;
+        return $outcome === self::REFRESH_SUCCEEDED ? $keys : null;
+    }
+
+    /** @return array<string, string> */
+    private function refresh(): array
+    {
+        $outcome = self::REFRESH_FAILED;
+
+        try {
+            $keys = $this->fetch();
+
+            if (Cache::put($this->cacheKey, $keys, $this->cacheSeconds)) {
+                $outcome = self::REFRESH_SUCCEEDED;
+            }
+
+            return $keys;
         } finally {
-            Cache::put($this->cacheKey.':refresh', true, min(30, $this->cacheSeconds));
+            Cache::put($this->cacheKey.':refresh', $outcome, min(30, $this->cacheSeconds));
         }
     }
 
@@ -87,15 +112,22 @@ final readonly class RemoteKeySet
                 ->connectTimeout(2)
                 ->timeout(4)
                 ->get($this->url);
-        } catch (ConnectionException $e) {
+        } catch (HttpClientException $e) {
             throw new KeySetUnavailable('Cannot reach the key endpoint.', previous: $e);
         }
 
-        if (! $response->ok() || strlen($response->body()) > 65536) {
-            throw new KeySetUnavailable('Expected HTTP 200 and a key set of at most 64 KiB.');
+        if (! $response->ok()) {
+            throw new KeySetUnavailable('Expected HTTP 200 from the key endpoint.');
         }
 
-        return $this->publicKeys($response->json('keys'));
+        $body = $response->body();
+
+        if (strlen($body) > 65536) {
+            throw new KeySetUnavailable('Expected a key set of at most 64 KiB.');
+        }
+
+        // Response::json() follows the application's decoding flags, which can make it throw.
+        return $this->publicKeys(json_decode($body, true)['keys'] ?? null);
     }
 
     /** @return array<string, string> */
