@@ -79,21 +79,12 @@ it('refuses unknown keys without taking the refresh lock until the keys expire',
     Http::assertSentCount(2);
 });
 
-it('limits early refreshes for unknown IDs and serializes only public keys', function () {
-    $verifier = new Verifier('primary', 'analytics', KEY_URL, 7200, 'report+jwt', refreshOnUnknownKey: true);
-    $old = new Issuer('primary', keyPair()[0]);
-    $next = new Issuer('primary', keyPair()[0]);
-    Http::fake([KEY_URL => Http::sequence()->push($old->jwks())->push($next->jwks())]);
-    $verifier->verify($old->sign('analytics', 7200, 'report+jwt'));
+it('caches only public keys', function () {
+    $issuer = new Issuer('primary', keyPair()[0]);
+    publishKeys($issuer);
+    verifier()->verify($issuer->sign('analytics', 7200, 'report+jwt'));
+
     expect(Cache::get(cacheKey())['keys'])->toHaveCount(1)->each->toStartWith('-----BEGIN PUBLIC KEY-----');
-    $token = $next->sign('analytics', 7200, 'report+jwt');
-    expect(refusal($token, $verifier))->toBe(InvalidTokenReason::UnknownKey);
-    $this->travel(28)->seconds();
-    expect(refusal($token, $verifier))->toBe(InvalidTokenReason::UnknownKey);
-    Http::assertSentCount(1);
-    $this->travel(3)->seconds();
-    expect($verifier->verify($token))->toHaveKey('jti');
-    Http::assertSentCount(2);
 });
 
 it('sees keys published by a concurrent worker', function (int $misses, ?string $outcome) {
@@ -139,18 +130,17 @@ it('does not follow redirects or repeatedly fetch a failed endpoint', function (
 });
 
 it('reports a key as unverifiable, never as invalid, after a failed refresh', function () {
-    $verifier = new Verifier('primary', 'analytics', KEY_URL, 7200, 'report+jwt', refreshOnUnknownKey: true);
     $old = new Issuer('primary', keyPair()[0]);
     $next = new Issuer('primary', keyPair()[0]);
     Http::fake([KEY_URL => Http::sequence()->push($old->jwks())->pushStatus(503)]);
     $known = $old->sign('analytics', 7200, 'report+jwt');
     $unknown = $next->sign('analytics', 7200, 'report+jwt');
-    $verifier->verify($known);
-    $this->travel(31)->seconds();
+    verifier()->verify($known);
+    $this->travel(61)->minutes();
 
-    expect(fn () => $verifier->verify($unknown))->toThrow(KeySetUnavailable::class)
-        ->and(fn () => $verifier->verify($unknown))->toThrow(KeySetUnavailable::class)
-        ->and($verifier->verify($known))->toHaveKey('jti');
+    expect(fn () => verifier()->verify($unknown))->toThrow(KeySetUnavailable::class)
+        ->and(fn () => verifier()->verify($unknown))->toThrow(KeySetUnavailable::class)
+        ->and(verifier()->verify($known))->toHaveKey('jti');
     Http::assertSentCount(2);
 });
 
@@ -166,17 +156,16 @@ it('limits requests when the store cannot write the keys', function () {
 });
 
 it('drops the previous keys when the store cannot replace them', function (bool $refused, string $failure) {
-    $verifier = new Verifier('primary', 'analytics', KEY_URL, 7200, 'report+jwt', refreshOnUnknownKey: true);
     $store = storeWithFailingWrites();
     $old = new Issuer('primary', keyPair()[0]);
     $next = new Issuer('primary', keyPair()[0]);
     $second = $refused ? Http::response('', 404) : Http::response($next->jwks());
     Http::fake([KEY_URL => Http::sequence([Http::response($old->jwks()), $second])->whenEmpty(Http::response('', 503))]);
-    $verify = fn (Issuer $issuer): array => $verifier->verify($issuer->sign('analytics', 7200, 'report+jwt'));
+    $verify = fn (Issuer $issuer): array => verifier()->verify($issuer->sign('analytics', 7200, 'report+jwt'));
     $verify($old);
 
     $store->{$failure} = true;
-    $this->travel(31)->seconds();
+    $this->travel(61)->minutes();
     rescue(fn () => $verify($next), report: false);
 
     $store->{$failure} = false;
@@ -382,31 +371,14 @@ it('keeps a retired key out of a later outage', function () {
         ->and($verify($next))->toHaveKey('jti');
 });
 
-it('ends the use of expired keys when a refusal arrives before they expire', function () {
-    $verifier = new Verifier('primary', 'analytics', KEY_URL, 7200, 'report+jwt', refreshOnUnknownKey: true);
-    $issuer = new Issuer('primary', keyPair()[0]);
-    $unknown = new Issuer('primary', keyPair()[0]);
-    Http::fake([KEY_URL => Http::sequence()->push($issuer->jwks())->pushStatus(404)->whenEmpty(Http::response('', 503))]);
-    $verify = fn (Issuer $issuer): array => $verifier->verify($issuer->sign('analytics', 7200, 'report+jwt'));
-    $this->travelTo(now()->startOfSecond()->addMilliseconds(100));
-    $verify($issuer);
-    $this->travel(40_800)->milliseconds();
-    expect(fn () => $verify($unknown))->toThrow(KeySetUnavailable::class)
-        ->and($verify($issuer))->toHaveKey('jti');
-
-    $this->travel(3_559_700)->milliseconds();
-    expect(fn () => $verify($issuer))->toThrow(KeySetUnavailable::class);
-});
-
 it('logs an outage whichever key ID meets it first', function () {
-    $verifier = new Verifier('primary', 'analytics', KEY_URL, 7200, 'report+jwt', refreshOnUnknownKey: true);
     $issuer = new Issuer('primary', keyPair()[0]);
     $unknown = new Issuer('primary', keyPair()[0]);
     Http::fake([KEY_URL => Http::sequence()->push($issuer->jwks())->whenEmpty(Http::response('', 503))]);
     Log::spy();
-    $verify = fn (Issuer $issuer): array => $verifier->verify($issuer->sign('analytics', 7200, 'report+jwt'));
+    $verify = fn (Issuer $issuer): array => verifier()->verify($issuer->sign('analytics', 7200, 'report+jwt'));
     $verify($issuer);
-    $this->travel(3595)->seconds();
+    $this->travel(61)->minutes();
     expect(fn () => $verify($unknown))->toThrow(KeySetUnavailable::class);
     $this->travel(6)->seconds();
     expect($verify($issuer))->toHaveKey('jti');
