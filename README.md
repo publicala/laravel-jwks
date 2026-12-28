@@ -10,7 +10,7 @@ Use PHP 8.4 or later with OpenSSL and Sodium, Laravel 12 or 13 and a shared cach
 
 ```bash
 composer config repositories.publicala-jwks vcs https://github.com/publicala/laravel-jwks
-composer require publicala/laravel-jwks:^0.3
+composer require publicala/laravel-jwks:^0.4
 ```
 
 ## Publish keys and issue tokens
@@ -104,7 +104,7 @@ If your issuer cannot publish keys in advance, set `refreshOnUnknownKey: true` o
 
 When the issuer does not answer (the connection fails, or the status is 5xx or 429), the verifier keeps using the last keys it fetched until they are 24 hours old. It logs a warning each time it finds the issuer in that state. Any other answer without a usable key set ends that: the key set is unavailable as soon as the cached keys expire, also in a later outage. Set outageMaxAgeSeconds on the verifier to change the limit. With 0, the verifier never accepts expired keys.
 
-To revoke a compromised key, stop publishing it and purge any HTTP cache in front of the endpoint. Each verifier drops it on its next successful refresh. A verifier that cannot reach the issuer accepts it for up to outageMaxAgeSeconds, or cacheSeconds when that is longer, so clear the verifier's cache to drop the key at once.
+To revoke a compromised key, stop publishing it, purge any HTTP cache in front of the endpoint and clear each verifier's cached key set. Otherwise, a verifier can keep accepting the key until its next successful refresh, up to `cacheSeconds` or, during an outage, `outageMaxAgeSeconds` when longer.
 
 ## Development
 

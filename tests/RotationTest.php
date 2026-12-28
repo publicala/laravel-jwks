@@ -117,6 +117,19 @@ it('sees keys published by a concurrent worker', function (int $misses, ?string 
     'under the lock without an outcome' => [2, null],
 ]);
 
+it('uses a fresh set from another worker to refuse an unknown key before the refresh outcome is stored', function () {
+    [, $public] = keyPair();
+    $issuer = new Issuer('primary', keyPair()[0]);
+    Event::listen(CacheMissed::class, function (CacheMissed $event) use ($public): void {
+        if ($event->key === cacheKey()) {
+            Cache::put(cacheKey(), storedKeys(['other' => $public]), 3600);
+        }
+    });
+
+    expect(refusal($issuer->sign('analytics', 7200, 'report+jwt')))->toBe(InvalidTokenReason::UnknownKey);
+    Http::assertNothingSent();
+});
+
 it('does not follow redirects or repeatedly fetch a failed endpoint', function () {
     Http::fake([KEY_URL => Http::response('', 302, ['Location' => 'https://other.example'])]);
     $token = (new Issuer('primary', keyPair()[0]))->sign('analytics', 7200, 'report+jwt');
@@ -365,6 +378,7 @@ it('keeps a retired key out of a later outage', function () {
     expect(refusal($old->sign('analytics', 7200, 'report+jwt')))->toBe(InvalidTokenReason::UnknownKey);
     $this->travel(61)->minutes();
     expect(fn () => $verify($old))->toThrow(KeySetUnavailable::class)
+        ->and(fn () => $verify($old))->toThrow(KeySetUnavailable::class)
         ->and($verify($next))->toHaveKey('jti');
 });
 
