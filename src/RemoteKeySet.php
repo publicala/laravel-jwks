@@ -28,8 +28,12 @@ final readonly class RemoteKeySet
 
     private string $cacheKey;
 
-    public function __construct(private string $url, private int $cacheSeconds, private int $outageMaxAgeSeconds)
-    {
+    public function __construct(
+        private string $url,
+        private int $cacheSeconds,
+        private int $outageMaxAgeSeconds,
+        private bool $refreshOnUnknownKey,
+    ) {
         if (filter_var($url, FILTER_VALIDATE_URL) === false || ! str_starts_with($url, 'https://') || parse_url($url, PHP_URL_USER) !== null) {
             throw new InvalidArgumentException('Configure an HTTPS JWKS URL without credentials.');
         }
@@ -49,7 +53,7 @@ final readonly class RemoteKeySet
     {
         $keys = $this->storedKeys();
 
-        if (! isset($keys[$kid])) {
+        if ($keys === null || ($this->refreshOnUnknownKey && ! isset($keys[$kid]))) {
             try {
                 // Another worker may refresh the keys before this check, or while this one waits for the lock.
                 $keys = $this->settledKeys($kid)
@@ -79,7 +83,7 @@ final readonly class RemoteKeySet
         $outcome = Cache::get($this->cacheKey.':refresh');
         $keys = $this->storedKeys(inOutage: $outcome === self::REFRESH_MET_OUTAGE);
 
-        if (isset($keys[$kid])) {
+        if (isset($keys[$kid]) || ($keys !== null && ! $this->refreshOnUnknownKey && $outcome !== self::REFRESH_MET_OUTAGE)) {
             return $keys;
         }
 
