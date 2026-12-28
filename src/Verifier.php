@@ -28,13 +28,14 @@ final readonly class Verifier
         private int $leewaySeconds = 0,
         private bool $requireSubject = false,
         int $outageMaxAgeSeconds = 86400,
+        bool $refreshOnUnknownKey = false,
     ) {
         if (trim($issuer) === '' || trim($audience) === '' || trim($type) === '' || $maxLifetimeSeconds < 1
             || $maxLifetimeSeconds > Profile::MAX_LIFETIME || $leewaySeconds < 0 || $leewaySeconds > 60) {
             throw new InvalidArgumentException('Invalid token policy.');
         }
 
-        $this->keys = new RemoteKeySet($jwksUrl, $cacheSeconds, $outageMaxAgeSeconds);
+        $this->keys = new RemoteKeySet($jwksUrl, $cacheSeconds, $outageMaxAgeSeconds, $refreshOnUnknownKey);
     }
 
     /** @return array<string, mixed> */

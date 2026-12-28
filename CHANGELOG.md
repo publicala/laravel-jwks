@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.4.0
+
+- Refuse unknown key IDs while the cached keys are fresh. Publish replacement keys before signing with them and allow all caches to expire. Set `refreshOnUnknownKey: true` on `Verifier` to retain early refreshes.
+
 ## v0.3.0
 
 - Add `reason` to `InvalidToken`, an `InvalidTokenReason` that says why the token was refused. The constructor of `InvalidToken` now requires it.
