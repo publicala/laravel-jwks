@@ -98,7 +98,7 @@ $after = new Issuer('primary', $nextPrivate, $currentPublic);
 3. Switch the signing key and keep publishing the old public key.
 4. Wait for the last token signed with the old key to expire including clock tolerance, then remove the old public key.
 
-The verifier uses the configured endpoint only and refuses redirects. While the cached keys are fresh, the verifier refuses an unknown key ID with `InvalidTokenReason::UnknownKey` without waiting for a lock or contacting the issuer. A cold or expired cache still requires a refresh. Workers share a lock and a cooldown.
+The verifier uses the configured endpoint only and refuses redirects. While the cached keys are fresh, the verifier refuses an unknown key ID with `InvalidTokenReason::UnknownKey` without waiting for a lock or contacting the issuer. A cold or expired cache still requires a refresh. Workers share a lock. After a failed refresh, they wait 30 seconds or `cacheSeconds`, whichever is shorter, before retrying.
 
 When the issuer does not answer (the connection fails, or the status is 5xx or 429), the verifier keeps using the last keys it fetched until they are 24 hours old. It logs a warning each time it finds the issuer in that state. Any other answer without a usable key set ends that: the key set is unavailable as soon as the cached keys expire, also in a later outage. Set outageMaxAgeSeconds on the verifier to change the limit. With 0, the verifier never accepts expired keys.
 
