@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.5.0
+
+- Remove the `refreshOnUnknownKey` argument from `Verifier`. Omit it when upgrading. If you enabled early refreshes, publish each replacement key in advance and wait for both HTTP and verifier caches to expire before signing with it.
+
 ## v0.4.0
 
 - Refuse unknown key IDs while the cached keys are fresh. Publish replacement keys before signing with them and allow all caches to expire. Set `refreshOnUnknownKey: true` on `Verifier` to retain early refreshes.
