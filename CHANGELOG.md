@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.6.0
+
+- Add `Verifier::checkKeySet()` to check the published keys during deployment without reading or changing the verifier cache.
+
 ## v0.5.0
 
 - Remove the `refreshOnUnknownKey` argument from `Verifier`. Omit it when upgrading. If you enabled early refreshes, publish each replacement key in advance and wait for both HTTP and verifier caches to expire before signing with it.

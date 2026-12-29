@@ -37,6 +37,16 @@ final readonly class Verifier
         $this->keys = new RemoteKeySet($jwksUrl, $cacheSeconds, $outageMaxAgeSeconds);
     }
 
+    /**
+     * Fetch and validate the published keys without reading or updating the verifier cache.
+     *
+     * @throws KeySetUnavailable
+     */
+    public function checkKeySet(): void
+    {
+        $this->keys->fetch();
+    }
+
     /** @return array<string, mixed> */
     public function verify(#[SensitiveParameter] string $token): array
     {

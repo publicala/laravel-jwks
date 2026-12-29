@@ -10,7 +10,7 @@ Use PHP 8.4 or later with OpenSSL and Sodium, Laravel 12 or 13 and a shared cach
 
 ```bash
 composer config repositories.publicala-jwks vcs https://github.com/publicala/laravel-jwks
-composer require publicala/laravel-jwks:^0.5
+composer require publicala/laravel-jwks:^0.6
 ```
 
 ## Publish keys and issue tokens
@@ -83,6 +83,12 @@ Nested claims come back as objects, so `['account' => ['id' => 7]]` is read as `
 Validate application claims before authorizing a request. Check the subject and account against the requested resource. For a one-time operation, atomically consume an issuer-scoped unique identifier until expiry. A successful verification alone permits repeated use of a token during its lifetime.
 
 The protected header must contain only alg (ES256), kid and an explicit typ. The verifier requires an exact issuer, an exact type and one matching audience, as a string or singleton array. It requires a non-empty string jti and numeric iat and exp, checks nbf when present and enforces the configured lifetime. Set requireSubject to true for user tokens. Keep clocks synchronized. Set leewaySeconds to allow 0 to 60 seconds of clock skew per verifier. The default is zero. Include this tolerance when retaining one-time IDs.
+
+## Check the key endpoint
+
+During deployment, call `$verifier->checkKeySet()` to fetch the configured HTTPS endpoint once and apply the same key checks as verification. It returns normally on success and throws `KeySetUnavailable` on an unavailable endpoint or an invalid set. It neither reads nor updates the verifier cache, even during an outage.
+
+Run this check on demand. Each call makes a network request. To confirm that the issuer signs with a published key and the claims match your policy, verify a token separately.
 
 ## Rotation
 
