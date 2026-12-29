@@ -8,18 +8,16 @@ use Publicala\Jwks\InvalidTokenReason;
 use Publicala\Jwks\Issuer;
 use Publicala\Jwks\KeySetUnavailable;
 
-it('checks the published keys without priming the cache or starting a cooldown', function () {
+it('checks the endpoint without consulting or updating the verifier cache', function () {
     $issuer = new Issuer('primary', keyPair()[0]);
-    Http::fake([KEY_URL => Http::sequence()->push($issuer->jwks())->pushStatus(503)]);
+    Http::fake([KEY_URL => Http::sequence()->push($issuer->jwks())->push(['keys' => []])->pushStatus(503)]);
+    Cache::shouldReceive('get', 'lock', 'put', 'forget')->never();
     $verifier = verifier();
 
     $verifier->checkKeySet();
-
-    expect(Cache::has(cacheKey()))->toBeFalse()
-        ->and(Cache::has(cacheKey().':refresh'))->toBeFalse()
-        ->and(fn () => $verifier->checkKeySet())->toThrow(KeySetUnavailable::class);
-    Http::assertSentCount(2);
-    expect(Cache::has(cacheKey().':refresh'))->toBeFalse();
+    expect(fn () => $verifier->checkKeySet())->toThrow(KeySetUnavailable::class);
+    expect(fn () => $verifier->checkKeySet())->toThrow(KeySetUnavailable::class);
+    Http::assertSentCount(3);
 });
 
 it('keeps the active verifier cache across rotation, malformed keys and an outage', function () {
@@ -35,17 +33,12 @@ it('keeps the active verifier cache across rotation, malformed keys and an outag
     $verifier = verifier();
     $token = $current->sign('analytics', 120, 'report+jwt');
     $verifier->verify($token);
-    $keys = Cache::get(cacheKey());
-    $cooldown = Cache::get(cacheKey().':refresh');
 
     $verifier->checkKeySet();
-    expect(Cache::get(cacheKey()))->toBe($keys);
     expect(fn () => $verifier->checkKeySet())->toThrow(KeySetUnavailable::class);
     expect(fn () => $verifier->checkKeySet())->toThrow(KeySetUnavailable::class);
 
-    expect(Cache::get(cacheKey()))->toBe($keys)
-        ->and(Cache::get(cacheKey().':refresh'))->toBe($cooldown)
-        ->and(refusal($token, $verifier))->toBeNull()
+    expect(refusal($token, $verifier))->toBeNull()
         ->and(refusal($next->sign('analytics', 120, 'report+jwt'), $verifier))->toBe(InvalidTokenReason::UnknownKey);
     Http::assertSentCount(4);
 });
