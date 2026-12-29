@@ -14,6 +14,9 @@ pest()->extend(TestCase::class)->beforeEach(function (): void {
 })->in('.');
 
 const KEY_URL = 'https://issuer.example/.well-known/jwks.json';
+const TOKEN_ISSUER = 'primary';
+const TOKEN_AUDIENCE = 'analytics';
+const TOKEN_TYPE = 'report+jwt';
 
 function keyPair(string $curve = 'prime256v1'): array
 {
@@ -25,7 +28,7 @@ function keyPair(string $curve = 'prime256v1'): array
 
 function verifier(string $url = KEY_URL): Verifier
 {
-    return new Verifier('primary', 'analytics', $url, 7200, 'report+jwt');
+    return new Verifier(TOKEN_ISSUER, TOKEN_AUDIENCE, $url, 7200, TOKEN_TYPE);
 }
 
 function cacheKey(): string

@@ -162,7 +162,7 @@ final readonly class RemoteKeySet
     }
 
     /** @return array<string, string> */
-    private function fetch(): array
+    public function fetch(): array
     {
         try {
             $response = Http::accept('application/jwk-set+json, application/json')
