@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.6.1
+
+- Contributors need Composer 2.11 or later. Dependency updates wait 14 days after each release. Applications that install this package keep their own Composer requirements and update policy.
+
 ## v0.6.0
 
 - Add `Verifier::checkKeySet()` to check the published keys during deployment without reading or changing the verifier cache.
